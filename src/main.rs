@@ -27,6 +27,8 @@ fn reset_history(history: &mut Vec<Message>, system_prompt: &Option<String>) {
 
 #[tokio::main]
 async fn main() {
+    let _ = dotenvy::dotenv();
+
     let api_key = match env::var("OPENROUTER_API_KEY") {
         Ok(key) if !key.trim().is_empty() => key,
         _ => {
