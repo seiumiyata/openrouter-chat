@@ -1,8 +1,4 @@
-use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::error::Error;
-
-const DEFAULT_BASE_URL: &str = "https://openrouter.ai/api/v1";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Message {
@@ -34,10 +30,10 @@ impl Message {
 }
 
 #[derive(Serialize)]
-struct ChatRequest<'a> {
-    model: &'a str,
-    messages: &'a [Message],
-    stream: bool,
+pub struct ChatRequest<'a> {
+    pub model: &'a str,
+    pub messages: &'a [Message],
+    pub stream: bool,
 }
 
 #[derive(Deserialize)]
@@ -89,89 +85,6 @@ pub fn parse_sse_line(line: &str) -> Result<SseEvent, serde_json::Error> {
     }
 
     Ok(SseEvent::Ignore)
-}
-
-pub struct OpenRouterClient {
-    api_key: String,
-    http: reqwest::Client,
-    base_url: String,
-}
-
-impl OpenRouterClient {
-    pub fn new(api_key: impl Into<String>) -> Self {
-        Self {
-            api_key: api_key.into(),
-            http: reqwest::Client::new(),
-            base_url: DEFAULT_BASE_URL.to_string(),
-        }
-    }
-
-    pub async fn stream_chat<F>(
-        &self,
-        model: &str,
-        messages: &[Message],
-        mut on_chunk: F,
-    ) -> Result<String, Box<dyn Error>>
-    where
-        F: FnMut(&str),
-    {
-        let url = format!("{}/chat/completions", self.base_url);
-        let body = ChatRequest {
-            model,
-            messages,
-            stream: true,
-        };
-
-        let response = self
-            .http
-            .post(&url)
-            .bearer_auth(&self.api_key)
-            .header("HTTP-Referer", "https://localhost/openrouter-chat")
-            .header("X-Title", "openrouter-chat")
-            .json(&body)
-            .send()
-            .await?;
-
-        let status = response.status();
-        if !status.is_success() {
-            let err_body = response.text().await.unwrap_or_default();
-            return Err(format!("API error ({status}): {err_body}").into());
-        }
-
-        let mut stream = response.bytes_stream();
-        let mut buffer = Vec::<u8>::new();
-        let mut full_content = String::new();
-
-        while let Some(chunk_res) = stream.next().await {
-            let chunk = chunk_res?;
-            buffer.extend_from_slice(&chunk);
-
-            while let Some(newline_pos) = buffer.iter().position(|&b| b == b'\n') {
-                let line_bytes: Vec<u8> = buffer.drain(..=newline_pos).collect();
-                let line = String::from_utf8_lossy(&line_bytes);
-
-                match parse_sse_line(&line) {
-                    Ok(SseEvent::Content(text)) => {
-                        on_chunk(&text);
-                        full_content.push_str(&text);
-                    }
-                    Ok(SseEvent::Done) => return Ok(full_content),
-                    Ok(SseEvent::Ignore) => {}
-                    Err(_) => {}
-                }
-            }
-        }
-
-        if !buffer.is_empty() {
-            let line = String::from_utf8_lossy(&buffer);
-            if let Ok(SseEvent::Content(text)) = parse_sse_line(&line) {
-                on_chunk(&text);
-                full_content.push_str(&text);
-            }
-        }
-
-        Ok(full_content)
-    }
 }
 
 #[cfg(test)]

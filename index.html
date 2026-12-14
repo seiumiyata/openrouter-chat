@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenRouter Chat (Rust WASM)</title>
+  <link data-trunk rel="css" href="style.css" />
+  <link data-trunk rel="rust" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="title-row">
+        <h1>OpenRouter Chat</h1>
+        <span class="badge">Rust + WebAssembly</span>
+      </div>
+      <div class="settings-grid">
+        <label class="field">
+          <span>API Key (ブラウザに保存)</span>
+          <input id="api-key-input" type="password" placeholder="sk-or-v1-..." autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>モデルプリセット</span>
+          <select id="model-select">
+            <option value="">-- プリセットを選択 --</option>
+            <option value="openai/gpt-4o-mini">openai/gpt-4o-mini</option>
+            <option value="anthropic/claude-3.5-sonnet">anthropic/claude-3.5-sonnet</option>
+            <option value="google/gemini-2.5-flash">google/gemini-2.5-flash</option>
+            <option value="deepseek/deepseek-chat">deepseek/deepseek-chat</option>
+            <option value="openrouter/auto">openrouter/auto</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>使用モデル ID</span>
+          <input id="model-input" type="text" placeholder="openai/gpt-4o-mini" />
+        </label>
+        <label class="field">
+          <span>システムプロンプト (任意)</span>
+          <input id="system-input" type="text" placeholder="例: あなたは親切なアシスタントです。" />
+        </label>
+      </div>
+    </header>
+
+    <main id="chat-messages" class="chat-messages"></main>
+
+    <footer class="footer">
+      <div id="status-bar" class="status-bar">準備完了 (APIキーはブラウザの localStorage のみに保存されます)</div>
+      <div class="composer">
+        <textarea id="prompt-input" rows="2" placeholder="メッセージを入力 (Enter で送信 / Shift+Enter で改行)"></textarea>
+        <div class="actions">
+          <button id="clear-btn" class="btn btn-secondary" type="button">履歴クリア</button>
+          <button id="send-btn" class="btn btn-primary" type="button">送信</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>
