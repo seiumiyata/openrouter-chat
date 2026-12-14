@@ -7,7 +7,7 @@ fn main() {}
 mod app {
     use crate::client::{
         ChatRequest, FREE_ROUTER_ID, MUSE_SPARK_CONTRIBUTOR_ID, Message, ModelFilter, ModelInfo,
-        ModelsResponse, SseEvent, filter_models, parse_sse_line,
+        ModelsResponse, SseEvent, filter_models, parse_sse_line, render_markdown_safe,
     };
     use js_sys::{Reflect, Uint8Array};
     use std::cell::RefCell;
@@ -165,8 +165,13 @@ mod app {
         }));
 
         let body = doc.create_element("div").unwrap();
-        body.set_class_name("msg-body");
-        body.set_text_content(Some(text));
+        if role == "assistant" {
+            body.set_class_name("msg-body markdown-body");
+            body.set_inner_html(&render_markdown_safe(text));
+        } else {
+            body.set_class_name("msg-body");
+            body.set_text_content(Some(text));
+        }
 
         let _ = wrapper.append_child(&label);
         let _ = wrapper.append_child(&body);
@@ -310,7 +315,7 @@ mod app {
                 match parse_sse_line(&line) {
                     Ok(SseEvent::Content(delta)) => {
                         full_reply.push_str(&delta);
-                        target_el.set_text_content(Some(&full_reply));
+                        target_el.set_inner_html(&render_markdown_safe(&full_reply));
                         chat_box.set_scroll_top(chat_box.scroll_height());
                     }
                     Ok(SseEvent::Done) => return Ok(full_reply),
@@ -323,7 +328,7 @@ mod app {
             && let Ok(SseEvent::Content(delta)) = parse_sse_line(&line_buffer)
         {
             full_reply.push_str(&delta);
-            target_el.set_text_content(Some(&full_reply));
+            target_el.set_inner_html(&render_markdown_safe(&full_reply));
         }
 
         Ok(full_reply)

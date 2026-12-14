@@ -1,3 +1,4 @@
+use pulldown_cmark::{Event, Options, Parser, html};
 use serde::{Deserialize, Serialize};
 
 pub const MUSE_SPARK_CONTRIBUTOR_ID: &str = "meta/muse-spark-1.3-contributor";
@@ -174,6 +175,23 @@ pub fn parse_sse_line(line: &str) -> Result<SseEvent, serde_json::Error> {
     Ok(SseEvent::Ignore)
 }
 
+/// Converts Markdown to HTML while escaping any raw HTML tags to prevent XSS.
+pub fn render_markdown_safe(markdown: &str) -> String {
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_TASKLISTS);
+
+    let parser = Parser::new_ext(markdown, options).map(|event| match event {
+        Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
+        other => other,
+    });
+
+    let mut html_output = String::new();
+    html::push_html(&mut html_output, parser);
+    html_output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +253,16 @@ mod tests {
         let free = filter_models(&models, ModelFilter::FreeOnly, "");
         assert_eq!(free.len(), 1);
         assert_eq!(free[0].id, "google/gemma-4-31b-it:free");
+    }
+
+    #[test]
+    fn renders_markdown_and_escapes_raw_html() {
+        let md = "# 見出し\n\n**太字** と `code`\n\n<script>alert(1)</script>";
+        let out = render_markdown_safe(md);
+        assert!(out.contains("<h1>見出し</h1>"));
+        assert!(out.contains("<strong>太字</strong>"));
+        assert!(out.contains("<code>code</code>"));
+        assert!(!out.contains("<script>"));
+        assert!(out.contains("&lt;script&gt;"));
     }
 }
