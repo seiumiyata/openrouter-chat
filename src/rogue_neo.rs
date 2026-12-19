@@ -693,153 +693,254 @@ impl RogueNeo {
         ctx.set_fill_style_str("#000000");
         ctx.fill_rect(0.0, 0.0, 640.0, 400.0);
 
-        // Draw dungeon tiles (512 x 304)
-        for y in 0..NEO_H {
-            for x in 0..NEO_W {
+        // Scrolling 32x32 tile camera inside the 512x304 dungeon viewport
+        const VIEW_W: f64 = 512.0;
+        const VIEW_H: f64 = 304.0;
+        const CELL: f64 = 32.0;
+        let world_w = NEO_W as f64 * CELL;
+        let world_h = NEO_H as f64 * CELL;
+        let cam_x = ((self.px as f64 + 0.5) * CELL - VIEW_W * 0.5).clamp(0.0, (world_w - VIEW_W).max(0.0));
+        let cam_y = ((self.py as f64 + 0.5) * CELL - VIEW_H * 0.5).clamp(0.0, (world_h - VIEW_H).max(0.0));
+
+        ctx.save();
+        ctx.begin_path();
+        ctx.rect(0.0, 0.0, VIEW_W, VIEW_H);
+        ctx.clip();
+        let _ = ctx.translate(-cam_x, -cam_y);
+
+        let x0 = (cam_x / CELL).floor().max(0.0) as usize;
+        let y0 = (cam_y / CELL).floor().max(0.0) as usize;
+        let x1 = ((cam_x + VIEW_W) / CELL).ceil().min(NEO_W as f64) as usize;
+        let y1 = ((cam_y + VIEW_H) / CELL).ceil().min(NEO_H as f64) as usize;
+
+        // Draw textured PC-98 dungeon tiles
+        for y in y0..y1 {
+            for x in x0..x1 {
                 let i = Self::idx(x, y);
                 let vis = self.visible[i];
                 let exp = self.explored[i];
                 if !vis && !exp {
                     continue;
                 }
-                let px = x as f64 * TILE_PX;
-                let py = y as f64 * TILE_PX;
+                let px = x as f64 * CELL;
+                let py = y as f64 * CELL;
+                let h = ((x.wrapping_mul(73856093)) ^ (y.wrapping_mul(19349663))) & 0xFF;
+
                 match self.tiles[i] {
                     NeoTile::Wall => {
-                        ctx.set_fill_style_str(if vis { "#0000a8" } else { "#000044" });
-                        ctx.fill_rect(px, py, TILE_PX, TILE_PX);
+                        // Stone brick wall with mortar & PC-98 top highlight bevel
+                        ctx.set_fill_style_str(if vis { "#111a4a" } else { "#090c22" });
+                        ctx.fill_rect(px, py, CELL, CELL);
+                        ctx.set_fill_style_str(if vis { "#24358c" } else { "#121a3f" });
+                        ctx.fill_rect(px + 1.0, py + 1.0, 14.0, 9.0);
+                        ctx.fill_rect(px + 17.0, py + 1.0, 14.0, 9.0);
+                        ctx.fill_rect(px + 1.0, py + 12.0, 8.0, 8.0);
+                        ctx.fill_rect(px + 11.0, py + 12.0, 12.0, 8.0);
+                        ctx.fill_rect(px + 25.0, py + 12.0, 6.0, 8.0);
+                        ctx.fill_rect(px + 1.0, py + 22.0, 14.0, 9.0);
+                        ctx.fill_rect(px + 17.0, py + 22.0, 14.0, 9.0);
                         if vis {
-                            ctx.set_fill_style_str("#5454ff");
-                            ctx.fill_rect(px + 1.0, py + 1.0, TILE_PX - 2.0, 3.0);
+                            ctx.set_fill_style_str("#4f6dff");
+                            ctx.fill_rect(px + 1.0, py + 1.0, 14.0, 2.0);
+                            ctx.fill_rect(px + 17.0, py + 1.0, 14.0, 2.0);
+                            ctx.fill_rect(px + 11.0, py + 12.0, 12.0, 1.0);
+                            if h < 45 {
+                                // Subtle moss speck on wall seam
+                                ctx.set_fill_style_str("#2d7a4f");
+                                ctx.fill_rect(px + 15.0, py + 20.0, 3.0, 3.0);
+                            }
                         }
                     }
                     NeoTile::Floor => {
-                        ctx.set_fill_style_str(if vis { "#1e1e2e" } else { "#0c0c14" });
-                        ctx.fill_rect(px, py, TILE_PX, TILE_PX);
+                        let base = if vis {
+                            if (x + y) % 2 == 0 { "#222434" } else { "#1c1e2c" }
+                        } else {
+                            if (x + y) % 2 == 0 { "#10111a" } else { "#0c0d15" }
+                        };
+                        ctx.set_fill_style_str(base);
+                        ctx.fill_rect(px, py, CELL, CELL);
+                        // Subtle flagstone border
+                        ctx.set_stroke_style_str(if vis { "#2e3248" } else { "#161826" });
+                        ctx.stroke_rect(px + 0.5, py + 0.5, CELL - 1.0, CELL - 1.0);
                         if vis {
-                            ctx.set_fill_style_str("#545454");
-                            ctx.fill_rect(px + 7.0, py + 7.0, 2.0, 2.0);
+                            if h % 7 == 0 {
+                                // Small stone crack
+                                ctx.set_fill_style_str("#141520");
+                                ctx.fill_rect(px + 8.0, py + 12.0, 6.0, 1.0);
+                                ctx.fill_rect(px + 13.0, py + 13.0, 3.0, 2.0);
+                            } else if h % 11 == 0 {
+                                // Tiny pebble/moss cluster
+                                ctx.set_fill_style_str("#3a4258");
+                                ctx.fill_rect(px + 22.0, py + 21.0, 3.0, 2.0);
+                                ctx.fill_rect(px + 20.0, py + 23.0, 2.0, 2.0);
+                            } else {
+                                ctx.set_fill_style_str("#2c3044");
+                                ctx.fill_rect(px + 15.0, py + 15.0, 2.0, 2.0);
+                            }
                         }
                     }
                     NeoTile::Stairs => {
-                        ctx.set_fill_style_str("#3a3a00");
-                        ctx.fill_rect(px, py, TILE_PX, TILE_PX);
-                        ctx.set_fill_style_str("#ffff54");
-                        ctx.fill_rect(px + 2.0, py + 3.0, 12.0, 2.0);
-                        ctx.fill_rect(px + 4.0, py + 7.0, 10.0, 2.0);
-                        ctx.fill_rect(px + 6.0, py + 11.0, 8.0, 2.0);
+                        ctx.set_fill_style_str("#2e2910");
+                        ctx.fill_rect(px, py, CELL, CELL);
+                        ctx.set_stroke_style_str("#ffd84d");
+                        ctx.stroke_rect(px + 2.0, py + 2.0, CELL - 4.0, CELL - 4.0);
+                        for step in 0..4 {
+                            let sy = py + 5.0 + step as f64 * 6.0;
+                            let sw = CELL - 8.0 - step as f64 * 4.0;
+                            ctx.set_fill_style_str(if step % 2 == 0 { "#ffd84d" } else { "#b88a1e" });
+                            ctx.fill_rect(px + 4.0 + step as f64 * 2.0, sy, sw, 4.0);
+                        }
                     }
                     NeoTile::Torch => {
-                        ctx.set_fill_style_str(if vis { "#2b1b00" } else { "#140c00" });
-                        ctx.fill_rect(px, py, TILE_PX, TILE_PX);
-                        ctx.set_fill_style_str(if vis { "#ffff54" } else { "#776600" });
-                        ctx.fill_rect(px + 6.0, py + 3.0, 4.0, 5.0);
-                        ctx.set_fill_style_str("#a85400");
-                        ctx.fill_rect(px + 7.0, py + 8.0, 2.0, 6.0);
+                        ctx.set_fill_style_str(if vis { "#2b1d0c" } else { "#140e06" });
+                        ctx.fill_rect(px, py, CELL, CELL);
+                        if vis {
+                            ctx.set_fill_style_str("rgba(255, 190, 60, 0.22)");
+                            ctx.begin_path();
+                            let _ = ctx.arc(px + 16.0, py + 14.0, 38.0, 0.0, std::f64::consts::TAU);
+                            ctx.fill();
+                        }
+                        // Torch stand & flame
+                        ctx.set_fill_style_str("#7a4414");
+                        ctx.fill_rect(px + 14.0, py + 14.0, 4.0, 12.0);
+                        ctx.set_fill_style_str("#ff8822");
+                        ctx.fill_rect(px + 11.0, py + 7.0, 10.0, 8.0);
+                        ctx.set_fill_style_str(if vis { "#ffff66" } else { "#997700" });
+                        ctx.fill_rect(px + 13.0, py + 5.0, 6.0, 7.0);
                     }
                 }
             }
         }
 
-        // Draw items
+        // Draw items (larger & glowing)
         for it in &self.items {
             if !self.visible[Self::idx(it.x, it.y)] {
                 continue;
             }
-            let px = it.x as f64 * TILE_PX;
-            let py = it.y as f64 * TILE_PX;
+            let px = it.x as f64 * CELL;
+            let py = it.y as f64 * CELL;
             match it.kind {
                 NeoItemKind::Gold(_) => {
-                    ctx.set_fill_style_str("#ffff54");
-                    ctx.fill_rect(px + 4.0, py + 5.0, 8.0, 6.0);
+                    ctx.set_fill_style_str("rgba(255, 220, 60, 0.22)");
+                    ctx.begin_path();
+                    let _ = ctx.arc(px + 16.0, py + 18.0, 11.0, 0.0, std::f64::consts::TAU);
+                    ctx.fill();
+                    ctx.set_fill_style_str("#ffdd44");
+                    ctx.fill_rect(px + 9.0, py + 13.0, 14.0, 10.0);
+                    ctx.set_fill_style_str("#aa7700");
+                    ctx.fill_rect(px + 11.0, py + 15.0, 10.0, 6.0);
                 }
                 NeoItemKind::Potion => {
+                    ctx.set_fill_style_str("rgba(80, 240, 255, 0.22)");
+                    ctx.begin_path();
+                    let _ = ctx.arc(px + 16.0, py + 17.0, 12.0, 0.0, std::f64::consts::TAU);
+                    ctx.fill();
                     ctx.set_fill_style_str("#54ffff");
-                    ctx.fill_rect(px + 5.0, py + 6.0, 6.0, 7.0);
+                    ctx.fill_rect(px + 10.0, py + 12.0, 12.0, 13.0);
                     ctx.set_fill_style_str("#ffffff");
-                    ctx.fill_rect(px + 6.0, py + 3.0, 4.0, 3.0);
+                    ctx.fill_rect(px + 12.0, py + 7.0, 8.0, 5.0);
+                    ctx.set_fill_style_str("#aaffff");
+                    ctx.fill_rect(px + 12.0, py + 14.0, 3.0, 5.0);
                 }
                 NeoItemKind::RelicAtk => {
-                    ctx.set_fill_style_str("#ff5454");
-                    ctx.fill_rect(px + 4.0, py + 4.0, 8.0, 8.0);
+                    ctx.set_fill_style_str("rgba(255, 80, 80, 0.28)");
+                    ctx.begin_path();
+                    let _ = ctx.arc(px + 16.0, py + 16.0, 13.0, 0.0, std::f64::consts::TAU);
+                    ctx.fill();
+                    ctx.set_fill_style_str("#ff4d4d");
+                    ctx.fill_rect(px + 8.0, py + 8.0, 16.0, 16.0);
+                    ctx.set_fill_style_str("#ffd24d");
+                    ctx.stroke_rect(px + 8.0, py + 8.0, 16.0, 16.0);
                 }
                 NeoItemKind::RelicHp => {
-                    ctx.set_fill_style_str("#54ff54");
-                    ctx.fill_rect(px + 4.0, py + 4.0, 8.0, 8.0);
+                    ctx.set_fill_style_str("rgba(80, 255, 110, 0.28)");
+                    ctx.begin_path();
+                    let _ = ctx.arc(px + 16.0, py + 16.0, 13.0, 0.0, std::f64::consts::TAU);
+                    ctx.fill();
+                    ctx.set_fill_style_str("#4dff77");
+                    ctx.fill_rect(px + 8.0, py + 8.0, 16.0, 16.0);
+                    ctx.set_fill_style_str("#ffffff");
+                    ctx.stroke_rect(px + 8.0, py + 8.0, 16.0, 16.0);
                 }
             }
         }
 
-        // Draw enemies (PC-98 pixel-art sprites, slightly oversized for crisp readability)
+        // Draw enemies (larger PC-98 pixel-art sprites w/ grounded shadows)
         for e in &self.enemies {
             if !self.visible[Self::idx(e.x, e.y)] {
                 continue;
             }
-            let px = e.x as f64 * TILE_PX;
-            let py = e.y as f64 * TILE_PX;
+            let px = e.x as f64 * CELL;
+            let py = e.y as f64 * CELL;
+            ctx.set_fill_style_str("rgba(0,0,0,0.45)");
+            ctx.begin_path();
+            let _ = ctx.ellipse(px + 16.0, py + 28.0, 11.0, 4.5, 0.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+
             let (img, sz) = match e.kind {
-                EnemyKind::Slime => (&sprites.neo_slime, 22.0),
-                EnemyKind::Goblin => (&sprites.neo_goblin, 24.0),
-                EnemyKind::Skeleton => (&sprites.neo_skeleton, 24.0),
-                EnemyKind::Mage => (&sprites.neo_mage, 25.0),
-                EnemyKind::Dragon => (&sprites.neo_dragon, 32.0),
+                EnemyKind::Slime => (&sprites.neo_slime, 34.0),
+                EnemyKind::Goblin => (&sprites.neo_goblin, 38.0),
+                EnemyKind::Skeleton => (&sprites.neo_skeleton, 38.0),
+                EnemyKind::Mage => (&sprites.neo_mage, 40.0),
+                EnemyKind::Dragon => (&sprites.neo_dragon, 48.0),
             };
             let drew = crate::sprites::SpriteBank::draw_sprite(
                 ctx,
                 img,
-                px + TILE_PX * 0.5,
-                py + TILE_PX + 2.0,
+                px + CELL * 0.5,
+                py + CELL,
                 sz,
                 sz,
                 true,
             );
             if !drew {
-                let col = match e.kind {
-                    EnemyKind::Slime => "#54ff54",
-                    EnemyKind::Goblin => "#a8a800",
-                    EnemyKind::Skeleton => "#ffffff",
-                    EnemyKind::Mage => "#ff54ff",
-                    EnemyKind::Dragon => "#ff5454",
-                };
-                ctx.set_fill_style_str(col);
-                ctx.fill_rect(px + 3.0, py + 3.0, 10.0, 10.0);
+                ctx.set_fill_style_str("#ff5454");
+                ctx.fill_rect(px + 6.0, py + 6.0, 20.0, 20.0);
             }
-            // Status ring for freeze / burn
             if e.freeze_turns > 0 {
                 ctx.set_stroke_style_str("#54ffff");
-                ctx.stroke_rect(px + 1.0, py + 1.0, 14.0, 14.0);
+                ctx.stroke_rect(px + 2.0, py + 2.0, CELL - 4.0, CELL - 4.0);
             } else if e.burn_turns > 0 {
                 ctx.set_stroke_style_str("#ff8800");
-                ctx.stroke_rect(px + 1.0, py + 1.0, 14.0, 14.0);
+                ctx.stroke_rect(px + 2.0, py + 2.0, CELL - 4.0, CELL - 4.0);
             }
-            // Tiny HP bar
             let ratio = (e.hp.max(0) as f64) / (e.max_hp.max(1) as f64);
-            ctx.set_fill_style_str("#330000");
-            ctx.fill_rect(px + 1.0, py - 4.0, 14.0, 3.0);
+            ctx.set_fill_style_str("#2a0000");
+            ctx.fill_rect(px + 3.0, py - 5.0, CELL - 6.0, 4.0);
             ctx.set_fill_style_str("#ff3b3b");
-            ctx.fill_rect(px + 1.0, py - 4.0, 14.0 * ratio, 3.0);
+            ctx.fill_rect(px + 3.0, py - 5.0, (CELL - 6.0) * ratio, 4.0);
         }
 
-        // Draw player (PC-98 pixel-art knight hero)
-        let ppx = self.px as f64 * TILE_PX;
-        let ppy = self.py as f64 * TILE_PX;
+        // Draw player (BIG crisp PC-98 pixel-art hero)
+        let ppx = self.px as f64 * CELL;
+        let ppy = self.py as f64 * CELL;
+        ctx.set_fill_style_str("rgba(0,0,0,0.5)");
+        ctx.begin_path();
+        let _ = ctx.ellipse(ppx + 16.0, ppy + 29.0, 12.0, 5.0, 0.0, 0.0, std::f64::consts::TAU);
+        ctx.fill();
         let hero_drew = crate::sprites::SpriteBank::draw_sprite(
             ctx,
             &sprites.neo_hero,
-            ppx + TILE_PX * 0.5,
-            ppy + TILE_PX + 2.0,
-            26.0,
-            26.0,
+            ppx + CELL * 0.5,
+            ppy + CELL,
+            40.0,
+            40.0,
             true,
         );
         if !hero_drew {
             ctx.set_fill_style_str(if self.game_over { "#ff5454" } else { "#54ffff" });
-            ctx.fill_rect(ppx + 2.0, ppy + 2.0, 12.0, 12.0);
+            ctx.fill_rect(ppx + 5.0, ppy + 5.0, 22.0, 22.0);
         }
         if self.game_over {
             ctx.set_stroke_style_str("#ff3b3b");
-            ctx.stroke_rect(ppx, ppy, TILE_PX, TILE_PX);
+            ctx.stroke_rect(ppx + 1.0, ppy + 1.0, CELL - 2.0, CELL - 2.0);
         }
+
+        ctx.restore();
+
+        // Viewport frame border
+        ctx.set_stroke_style_str("#5454ff");
+        ctx.stroke_rect(0.5, 0.5, VIEW_W - 1.0, VIEW_H - 1.0);
 
         // Right-side PC-98 HUD panel (x: 512..640)
         ctx.set_fill_style_str("#000044");

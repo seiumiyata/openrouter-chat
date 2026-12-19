@@ -3,10 +3,15 @@
 
 use crate::rogue_classic::Rng;
 
-pub const ARENA_X: f64 = 16.0;
-pub const ARENA_Y: f64 = 48.0;
-pub const ARENA_W: f64 = 608.0;
-pub const ARENA_H: f64 = 336.0;
+pub const VIEW_X: f64 = 16.0;
+pub const VIEW_Y: f64 = 48.0;
+pub const VIEW_W: f64 = 608.0;
+pub const VIEW_H: f64 = 336.0;
+
+pub const ARENA_X: f64 = 0.0;
+pub const ARENA_Y: f64 = 0.0;
+pub const ARENA_W: f64 = 1280.0;
+pub const ARENA_H: f64 = 864.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArpgUpgrade {
@@ -551,63 +556,126 @@ impl Action98 {
         ctx.set_fill_style_str("#9a928a");
         let _ = ctx.fill_text("Z/SPC:斬 X/SHF:回避 C:魔法", 498.0, 34.0);
 
-        // Grim stone crypt arena floor
-        ctx.set_fill_style_str("#15131a");
-        ctx.fill_rect(ARENA_X, ARENA_Y, ARENA_W, ARENA_H);
-        ctx.set_stroke_style_str("#26222e");
-        let mut gx = ARENA_X;
-        while gx <= ARENA_X + ARENA_W {
-            ctx.begin_path();
-            ctx.move_to(gx, ARENA_Y);
-            ctx.line_to(gx, ARENA_Y + ARENA_H);
-            ctx.stroke();
-            gx += 32.0;
+        // Clipped scrolling camera centered on the player
+        let cam_x = (self.px - VIEW_W * 0.5).clamp(ARENA_X, (ARENA_X + ARENA_W - VIEW_W).max(ARENA_X));
+        let cam_y = (self.py - VIEW_H * 0.5).clamp(ARENA_Y, (ARENA_Y + ARENA_H - VIEW_H).max(ARENA_Y));
+
+        ctx.save();
+        ctx.begin_path();
+        ctx.rect(VIEW_X, VIEW_Y, VIEW_W, VIEW_H);
+        ctx.clip();
+        let _ = ctx.translate(VIEW_X - cam_x, VIEW_Y - cam_y);
+
+        // Rich procedural ruined-crypt cobblestone floor
+        const TILE: f64 = 48.0;
+        let tx0 = (cam_x / TILE).floor().max(0.0) as i32;
+        let ty0 = (cam_y / TILE).floor().max(0.0) as i32;
+        let tx1 = ((cam_x + VIEW_W) / TILE).ceil().min(ARENA_W / TILE) as i32;
+        let ty1 = ((cam_y + VIEW_H) / TILE).ceil().min(ARENA_H / TILE) as i32;
+
+        for ty in ty0..ty1 {
+            for tx in tx0..tx1 {
+                let x = tx as f64 * TILE;
+                let y = ty as f64 * TILE;
+                let h = ((tx.wrapping_mul(73856093)) ^ (ty.wrapping_mul(19349663))) & 0xFF;
+                let base = match (tx + ty) & 1 {
+                    0 => "#191720",
+                    _ => "#14121a",
+                };
+                ctx.set_fill_style_str(base);
+                ctx.fill_rect(x, y, TILE, TILE);
+                ctx.set_stroke_style_str("#26222f");
+                ctx.stroke_rect(x + 0.5, y + 0.5, TILE - 1.0, TILE - 1.0);
+
+                // Inner weathered bevel
+                ctx.set_fill_style_str("rgba(255,240,220,0.025)");
+                ctx.fill_rect(x + 2.0, y + 2.0, TILE - 4.0, 2.0);
+                if h % 5 == 0 {
+                    // Floor crack
+                    ctx.set_fill_style_str("#0c0a10");
+                    ctx.fill_rect(x + 12.0, y + 20.0, 14.0, 2.0);
+                    ctx.fill_rect(x + 24.0, y + 22.0, 6.0, 2.0);
+                } else if h % 9 == 0 {
+                    // Moss patch
+                    ctx.set_fill_style_str("rgba(48, 86, 54, 0.45)");
+                    ctx.fill_rect(x + 8.0, y + 34.0, 10.0, 6.0);
+                    ctx.fill_rect(x + 14.0, y + 30.0, 6.0, 5.0);
+                } else if h % 13 == 0 {
+                    // Scattered ash / pebbles
+                    ctx.set_fill_style_str("#3a3444");
+                    ctx.fill_rect(x + 30.0, y + 14.0, 4.0, 3.0);
+                    ctx.fill_rect(x + 34.0, y + 19.0, 3.0, 2.0);
+                }
+            }
         }
-        let mut gy = ARENA_Y;
-        while gy <= ARENA_Y + ARENA_H {
+
+        // Warm flickering torch braziers scattered through the crypt
+        let braziers = [
+            (180.0, 160.0), (640.0, 160.0), (1100.0, 160.0),
+            (180.0, 432.0), (640.0, 432.0), (1100.0, 432.0),
+            (180.0, 704.0), (640.0, 704.0), (1100.0, 704.0),
+        ];
+        for (bx, by) in braziers {
+            if bx + 110.0 < cam_x || bx - 110.0 > cam_x + VIEW_W || by + 110.0 < cam_y || by - 110.0 > cam_y + VIEW_H {
+                continue;
+            }
+            ctx.set_fill_style_str("rgba(255, 130, 35, 0.08)");
             ctx.begin_path();
-            ctx.move_to(ARENA_X, gy);
-            ctx.line_to(ARENA_X + ARENA_W, gy);
-            ctx.stroke();
-            gy += 32.0;
+            let _ = ctx.arc(bx, by, 104.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            ctx.set_fill_style_str("rgba(255, 180, 60, 0.14)");
+            ctx.begin_path();
+            let _ = ctx.arc(bx, by, 42.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            // Stone pedestal
+            ctx.set_fill_style_str("#322c38");
+            ctx.fill_rect(bx - 8.0, by - 4.0, 16.0, 12.0);
+            ctx.set_fill_style_str("#ff9d2e");
+            ctx.fill_rect(bx - 5.0, by - 10.0, 10.0, 8.0);
+            ctx.set_fill_style_str("#ffe680");
+            ctx.fill_rect(bx - 3.0, by - 12.0, 6.0, 6.0);
         }
-        ctx.set_stroke_style_str("#5a2d28");
-        ctx.stroke_rect(ARENA_X, ARENA_Y, ARENA_W, ARENA_H);
+
+        // World outer stone wall border
+        ctx.set_stroke_style_str("#7a3a2a");
+        ctx.set_line_width(6.0);
+        ctx.stroke_rect(ARENA_X + 3.0, ARENA_Y + 3.0, ARENA_W - 6.0, ARENA_H - 6.0);
+        ctx.set_line_width(1.0);
 
         // Drops
         for d in &self.drops {
             let col = match d.kind {
-                DropKind::Heart => "#d93838",
+                DropKind::Heart => "#ff4d4d",
                 DropKind::MpOrb => "#4f9dff",
-                DropKind::Gold => "#e6b84d",
+                DropKind::Gold => "#ffd24d",
             };
             ctx.set_fill_style_str(col);
-            ctx.fill_rect(d.x - 4.0, d.y - 4.0, 8.0, 8.0);
+            ctx.begin_path();
+            let _ = ctx.arc(d.x, d.y, 5.5, 0.0, std::f64::consts::TAU);
+            ctx.fill();
         }
 
-        // Enemies (POE2-inspired realistic dark fantasy sprites with grounded shadow)
+        // Enemies (BIG POE2-inspired realistic dark fantasy sprites with grounded shadow + facing flip)
         for e in &self.enemies {
-            // Grounded shadow
-            ctx.set_fill_style_str("rgba(0,0,0,0.45)");
+            ctx.set_fill_style_str("rgba(0,0,0,0.48)");
             ctx.begin_path();
-            let _ = ctx.ellipse(e.x, e.y + e.radius * 0.7, e.radius * 1.1, e.radius * 0.42, 0.0, 0.0, std::f64::consts::TAU);
+            let _ = ctx.ellipse(e.x, e.y + e.radius * 0.78, e.radius * 1.25, e.radius * 0.45, 0.0, 0.0, std::f64::consts::TAU);
             ctx.fill();
 
             let (img, sz) = match e.kind {
-                AEnemyKind::Slime => (&sprites.arpg_slime, 42.0),
-                AEnemyKind::Knight => (&sprites.arpg_knight, 52.0),
-                AEnemyKind::Mage => (&sprites.arpg_mage, 52.0),
-                AEnemyKind::Boss => (&sprites.arpg_boss, 88.0),
+                AEnemyKind::Slime => (&sprites.arpg_slime, 54.0),
+                AEnemyKind::Knight => (&sprites.arpg_knight, 66.0),
+                AEnemyKind::Mage => (&sprites.arpg_mage, 66.0),
+                AEnemyKind::Boss => (&sprites.arpg_boss, 116.0),
             };
-            let drew = crate::sprites::SpriteBank::draw_sprite(
-                ctx,
-                img,
-                e.x,
-                e.y + e.radius * 0.9,
-                sz,
-                sz,
-                false,
-            );
+            ctx.save();
+            let _ = ctx.translate(e.x, e.y + e.radius * 1.0);
+            if e.x > self.px {
+                let _ = ctx.scale(-1.0, 1.0);
+            }
+            let drew = crate::sprites::SpriteBank::draw_sprite(ctx, img, 0.0, 0.0, sz, sz, false);
+            ctx.restore();
+
             if !drew || e.hit_flash > 0.0 {
                 if !drew {
                     let col = match e.kind {
@@ -622,15 +690,15 @@ impl Action98 {
                     ctx.set_stroke_style_str("#fff2cc");
                     ctx.set_line_width(2.0);
                     ctx.begin_path();
-                    let _ = ctx.arc(e.x, e.y - 4.0, e.radius * 1.05, 0.0, std::f64::consts::TAU);
+                    let _ = ctx.arc(e.x, e.y - 6.0, e.radius * 1.15, 0.0, std::f64::consts::TAU);
                     ctx.stroke();
                     ctx.set_line_width(1.0);
                 }
             }
 
             let r = (e.hp / e.max_hp.max(1.0)).clamp(0.0, 1.0);
-            let bar_y = e.y - sz * 0.78;
-            let bar_w = (e.radius * 2.2).max(26.0);
+            let bar_y = e.y - sz * 0.82;
+            let bar_w = (e.radius * 2.4).max(32.0);
             ctx.set_fill_style_str("#1a0c0c");
             ctx.fill_rect(e.x - bar_w * 0.5, bar_y, bar_w, 4.0);
             ctx.set_fill_style_str(if e.kind == AEnemyKind::Boss { "#ff4d2e" } else { "#c92a2a" });
@@ -639,34 +707,40 @@ impl Action98 {
 
         // Slash effect
         if self.slash_timer > 0.0 {
-            let sx = self.px + self.fx * 28.0;
-            let sy = self.py + self.fy * 28.0;
+            let sx = self.px + self.fx * 32.0;
+            let sy = self.py + self.fy * 32.0;
             ctx.set_stroke_style_str("#ffd27f");
-            ctx.set_line_width(4.0);
+            ctx.set_line_width(5.0);
             ctx.begin_path();
             let ang = self.fy.atan2(self.fx);
-            let _ = ctx.arc(sx, sy, 24.0, ang - 1.15, ang + 1.15);
+            let _ = ctx.arc(sx, sy, 28.0, ang - 1.15, ang + 1.15);
             ctx.stroke();
             ctx.set_line_width(1.0);
         }
 
-        // Player (POE2-inspired exile warrior sprite)
-        ctx.set_fill_style_str("rgba(0,0,0,0.5)");
+        // Player (BIG POE2-inspired exile warrior sprite)
+        ctx.set_fill_style_str("rgba(0,0,0,0.55)");
         ctx.begin_path();
-        let _ = ctx.ellipse(self.px, self.py + 10.0, 14.0, 5.5, 0.0, 0.0, std::f64::consts::TAU);
+        let _ = ctx.ellipse(self.px, self.py + 14.0, 18.0, 7.0, 0.0, 0.0, std::f64::consts::TAU);
         ctx.fill();
 
         let blink_skip = self.invuln > 0.0 && ((self.invuln * 20.0) as i32 % 2 == 0);
         if !blink_skip {
+            ctx.save();
+            let _ = ctx.translate(self.px, self.py + 17.0);
+            if self.fx < -0.1 {
+                let _ = ctx.scale(-1.0, 1.0);
+            }
             let drew_hero = crate::sprites::SpriteBank::draw_sprite(
                 ctx,
                 &sprites.arpg_hero,
-                self.px,
-                self.py + 13.0,
-                48.0,
-                48.0,
+                0.0,
+                0.0,
+                64.0,
+                64.0,
                 false,
             );
+            ctx.restore();
             if !drew_hero {
                 ctx.set_fill_style_str("#54ffff");
                 ctx.fill_rect(self.px - 9.0, self.py - 9.0, 18.0, 18.0);
@@ -676,7 +750,7 @@ impl Action98 {
             ctx.set_stroke_style_str("#ffd27f");
             ctx.set_line_width(2.0);
             ctx.begin_path();
-            let _ = ctx.arc(self.px, self.py - 4.0, 20.0, 0.0, std::f64::consts::TAU);
+            let _ = ctx.arc(self.px, self.py - 6.0, 26.0, 0.0, std::f64::consts::TAU);
             ctx.stroke();
             ctx.set_line_width(1.0);
         }
@@ -685,9 +759,36 @@ impl Action98 {
         for p in &self.projectiles {
             ctx.set_fill_style_str(if p.friendly { "#ff9d2e" } else { "#d94dff" });
             ctx.begin_path();
-            let _ = ctx.arc(p.x, p.y, 4.5, 0.0, std::f64::consts::TAU);
+            let _ = ctx.arc(p.x, p.y, 5.5, 0.0, std::f64::consts::TAU);
             ctx.fill();
         }
+
+        ctx.restore();
+
+        // Viewport frame border
+        ctx.set_stroke_style_str("#6e3a28");
+        ctx.stroke_rect(VIEW_X - 0.5, VIEW_Y - 0.5, VIEW_W + 1.0, VIEW_H + 1.0);
+
+        // Sleek corner minimap (bottom-right inside viewport)
+        let mm_w = 96.0;
+        let mm_h = 64.0;
+        let mm_x = VIEW_X + VIEW_W - mm_w - 8.0;
+        let mm_y = VIEW_Y + VIEW_H - mm_h - 8.0;
+        ctx.set_fill_style_str("rgba(8,6,12,0.72)");
+        ctx.fill_rect(mm_x, mm_y, mm_w, mm_h);
+        ctx.set_stroke_style_str("#6e3a28");
+        ctx.stroke_rect(mm_x, mm_y, mm_w, mm_h);
+        for e in &self.enemies {
+            let mx = mm_x + (e.x / ARENA_W) * mm_w;
+            let my = mm_y + (e.y / ARENA_H) * mm_h;
+            let sz = if e.kind == AEnemyKind::Boss { 4.5 } else { 2.5 };
+            ctx.set_fill_style_str(if e.kind == AEnemyKind::Boss { "#ff4d2e" } else { "#cc3333" });
+            ctx.fill_rect(mx - sz * 0.5, my - sz * 0.5, sz, sz);
+        }
+        let pmx = mm_x + (self.px / ARENA_W) * mm_w;
+        let pmy = mm_y + (self.py / ARENA_H) * mm_h;
+        ctx.set_fill_style_str("#ffd24d");
+        ctx.fill_rect(pmx - 2.0, pmy - 2.0, 4.0, 4.0);
 
         // Wave-clear 3-choice upgrade overlay
         if let Some(ups) = self.pending_upgrades {
