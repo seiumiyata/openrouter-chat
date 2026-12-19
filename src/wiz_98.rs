@@ -15,6 +15,7 @@ pub enum WizTile {
     Floor,
     StairsDown,
     Chest,
+    Event,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +103,60 @@ pub struct WizEnemy {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WizRarity {
+    Common,
+    Fine,
+    Masterwork,
+    Legend,
+}
+
+impl WizRarity {
+    pub fn label(self) -> &'static str {
+        match self {
+            WizRarity::Common => "並",
+            WizRarity::Fine => "上物",
+            WizRarity::Masterwork => "業物",
+            WizRarity::Legend => "伝説",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WizSlot {
+    Weapon,
+    Armor,
+    Ring,
+}
+
+impl WizSlot {
+    pub fn unknown_name(self) -> &'static str {
+        match self {
+            WizSlot::Weapon => "?の剣",
+            WizSlot::Armor => "?の鎧",
+            WizSlot::Ring => "?の指輪",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WizItem {
+    pub name: &'static str,
+    pub slot: WizSlot,
+    pub rarity: WizRarity,
+    pub atk_bonus: i32,
+    pub hp_bonus: i32,
+    pub mp_bonus: i32,
+    pub identified: bool,
+    pub sell_value: u32,
+}
+
+impl WizItem {
+    pub fn power(&self) -> i32 {
+        self.atk_bonus * 3 + self.hp_bonus + self.mp_bonus
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WizView {
     Town,
     Maze,
@@ -129,6 +184,11 @@ pub struct Wiz98 {
     pub potions: u32,
     pub weapon_tier: u32,
     pub armor_tier: u32,
+    pub bag: Vec<WizItem>,
+    pub eq_weapon: Option<WizItem>,
+    pub eq_armor: Option<WizItem>,
+    pub eq_ring: Option<WizItem>,
+    pub lore_seen: [bool; 5],
     pub battles_won: u32,
     pub enemy: Option<WizEnemy>,
     pub boss_defeated: bool,
@@ -162,6 +222,11 @@ impl Wiz98 {
             potions: 1,
             weapon_tier: 0,
             armor_tier: 0,
+            bag: Vec::new(),
+            eq_weapon: None,
+            eq_armor: None,
+            eq_ring: None,
+            lore_seen: [false; 5],
             battles_won: 0,
             enemy: None,
             boss_defeated: false,
@@ -172,6 +237,7 @@ impl Wiz98 {
         };
         g.generate_floor(1);
         g.log("城下町リルガミンへようこそ。1で迷宮、2〜5で各施設へ！");
+        g.log("依頼: B5Fの「黒炎の古竜」を討ち、王都の封印を守れ。");
         g
     }
 
@@ -285,6 +351,13 @@ impl Wiz98 {
             self.tiles[Self::idx(cx, cy)] = WizTile::Chest;
         }
 
+        // Place 1 story lore monument per floor
+        if !floors.is_empty() {
+            let i = self.rng.range(0, floors.len());
+            let (ex, ey) = floors.swap_remove(i);
+            self.tiles[Self::idx(ex, ey)] = WizTile::Event;
+        }
+
         self.steps_since_battle = 0;
         self.reveal_around();
     }
@@ -332,19 +405,43 @@ impl Wiz98 {
                 self.tiles[Self::idx(self.px, self.py)] = WizTile::Floor;
                 let g = 40 + self.rng.range(0, 60) as u32 + self.floor * 25;
                 self.gold += g;
-                // Bonus slight heal or ATK boost
-                if self.rng.range(0, 2) == 0 {
-                    for m in &mut self.party {
-                        if m.hp > 0 {
-                            m.hp = (m.hp + 15).min(m.max_hp);
-                            m.mp = (m.mp + 6).min(m.max_mp);
-                        }
-                    }
-                    self.log(format!("宝箱！ {g}G と回復薬を見つけた！"));
+                let drop = self.roll_unidentified_item(false);
+                let unk = drop.slot.unknown_name();
+                if self.bag.len() < 12 {
+                    self.bag.push(drop);
+                    self.log(format!("宝箱！ {g}G と「{unk}」を入手！ (商店で鑑定)"));
                 } else {
-                    self.party[0].atk += 2;
-                    self.party[1].atk += 1;
-                    self.log(format!("宝箱！ {g}G と業物の武具を得た！(攻撃UP)"));
+                    self.log(format!("宝箱！ {g}G を見つけた。(袋がいっぱい)"));
+                }
+                return;
+            }
+            WizTile::Event => {
+                self.tiles[Self::idx(self.px, self.py)] = WizTile::Floor;
+                let fi = (self.floor.saturating_sub(1) as usize).min(4);
+                self.lore_seen[fi] = true;
+                match self.floor {
+                    1 => {
+                        self.gold += 60;
+                        self.log("【石碑 B1F】『古竜はB5Fの黒炎に眠る。まずボルタックで鑑定し備えよ』(+60G)");
+                    }
+                    2 => {
+                        self.gain_exp(40);
+                        self.log("【遺言 B2F】『先に進んだ騎士団の地図を拾った。道は開けている！』(EXP+40)");
+                    }
+                    3 => {
+                        for m in &mut self.party {
+                            if m.hp > 0 { m.hp = m.max_hp; m.mp = m.max_mp; }
+                        }
+                        self.log("【封印の祭壇 B3F】清らかな光がパーティを包む！(HP/MP全回復)");
+                    }
+                    4 => {
+                        for m in &mut self.party { m.atk += 3; }
+                        self.log("【古の誓い B4F】王家の祝福が宿った！ (全員 攻撃力+3)");
+                    }
+                    _ => {
+                        self.potions += 1;
+                        self.log("【黒炎の扉 B5F】『竜を討つ者よ、この秘薬を携えよ』(秘薬+1)");
+                    }
                 }
                 return;
             }
@@ -502,6 +599,12 @@ impl Wiz98 {
             self.battles_won += 1;
             self.gold += gold;
             self.log(format!("{name} を倒した！ EXP+{exp} / +{gold}G"));
+            if (is_boss || self.rng.range(0, 100) < 35) && self.bag.len() < 12 {
+                let drop = self.roll_unidentified_item(is_boss);
+                let unk = drop.slot.unknown_name();
+                self.bag.push(drop);
+                self.log(format!("戦利品: 「{unk}」を拾った！ (ボルタックで鑑定可)"));
+            }
             self.gain_exp(exp);
             if is_boss {
                 self.boss_defeated = true;
@@ -664,6 +767,138 @@ impl Wiz98 {
         self.log(format!("訓練完了！ {name} の HP+10 / 攻撃+2 (残:{0}G)", self.gold));
     }
 
+    pub fn unidentified_count(&self) -> usize {
+        self.bag.iter().filter(|it| !it.identified).count()
+    }
+
+    pub fn roll_unidentified_item(&mut self, is_boss: bool) -> WizItem {
+        let r = self.rng.range(0, 100);
+        let rarity = if is_boss {
+            if r < 40 { WizRarity::Legend } else { WizRarity::Masterwork }
+        } else if r < 8 {
+            WizRarity::Legend
+        } else if r < 28 {
+            WizRarity::Masterwork
+        } else if r < 62 {
+            WizRarity::Fine
+        } else {
+            WizRarity::Common
+        };
+        let slot = match self.rng.range(0, 3) {
+            0 => WizSlot::Weapon,
+            1 => WizSlot::Armor,
+            _ => WizSlot::Ring,
+        };
+        let mult = match rarity {
+            WizRarity::Common => 1,
+            WizRarity::Fine => 2,
+            WizRarity::Masterwork => 3,
+            WizRarity::Legend => 5,
+        };
+        let tier = self.floor as i32;
+        let (name, atk_bonus, hp_bonus, mp_bonus) = match (slot, rarity) {
+            (WizSlot::Weapon, WizRarity::Legend) => ("竜殺しの魔剣", 4 * mult + tier * 2, 0, 0),
+            (WizSlot::Weapon, WizRarity::Masterwork) => ("炎のロングソード", 3 * mult + tier * 2, 0, 0),
+            (WizSlot::Weapon, WizRarity::Fine) => ("上質な鋼剣", 2 * mult + tier, 0, 0),
+            (WizSlot::Weapon, WizRarity::Common) => ("錆びた鉄剣", 2 + tier, 0, 0),
+            (WizSlot::Armor, WizRarity::Legend) => ("聖王の聖鎧", 0, 14 * mult + tier * 4, 0),
+            (WizSlot::Armor, WizRarity::Masterwork) => ("黒鉄のプレート", 0, 10 * mult + tier * 3, 0),
+            (WizSlot::Armor, WizRarity::Fine) => ("上質な鎖鎧", 0, 7 * mult + tier * 2, 0),
+            (WizSlot::Armor, WizRarity::Common) => ("古びた革鎧", 0, 6 + tier * 2, 0),
+            (WizSlot::Ring, WizRarity::Legend) => ("賢者の星指輪", 3, 12, 18),
+            (WizSlot::Ring, WizRarity::Masterwork) => ("紅蓮の指輪", 3, 8, 8),
+            (WizSlot::Ring, WizRarity::Fine) => ("銀の守護環", 1, 6, 5),
+            (WizSlot::Ring, WizRarity::Common) => ("銅の指輪", 1, 3, 0),
+        };
+        let sell_value = (25 + (atk_bonus * 8 + hp_bonus * 2 + mp_bonus * 2).max(0) as u32)
+            * (self.floor.max(1));
+        WizItem {
+            name,
+            slot,
+            rarity,
+            atk_bonus,
+            hp_bonus,
+            mp_bonus,
+            identified: false,
+            sell_value,
+        }
+    }
+
+    pub fn identify_next_item(&mut self) {
+        let Some(pos) = self.bag.iter().position(|it| !it.identified) else {
+            self.log("ボルタック: 未鑑定の品は持っていないようだ。");
+            return;
+        };
+        let cost = 30;
+        if self.gold < cost {
+            self.log("鑑定代が足りない！ (30G 必要)");
+            return;
+        }
+        self.gold -= cost;
+        let mut item = self.bag.remove(pos);
+        item.identified = true;
+
+        let current_power = match item.slot {
+            WizSlot::Weapon => self.eq_weapon.as_ref().map(|i| i.power()).unwrap_or(0),
+            WizSlot::Armor => self.eq_armor.as_ref().map(|i| i.power()).unwrap_or(0),
+            WizSlot::Ring => self.eq_ring.as_ref().map(|i| i.power()).unwrap_or(0),
+        };
+
+        if item.power() > current_power {
+            // Apply stat delta vs previous equipped item
+            let (old_atk, old_hp, old_mp) = match item.slot {
+                WizSlot::Weapon => self.eq_weapon.as_ref().map(|i| (i.atk_bonus, i.hp_bonus, i.mp_bonus)).unwrap_or((0, 0, 0)),
+                WizSlot::Armor => self.eq_armor.as_ref().map(|i| (i.atk_bonus, i.hp_bonus, i.mp_bonus)).unwrap_or((0, 0, 0)),
+                WizSlot::Ring => self.eq_ring.as_ref().map(|i| (i.atk_bonus, i.hp_bonus, i.mp_bonus)).unwrap_or((0, 0, 0)),
+            };
+            for m in &mut self.party {
+                m.atk = (m.atk + item.atk_bonus - old_atk).max(1);
+                m.max_hp = (m.max_hp + item.hp_bonus - old_hp).max(10);
+                m.hp = m.hp.min(m.max_hp);
+                if m.max_mp > 0 {
+                    m.max_mp = (m.max_mp + item.mp_bonus - old_mp).max(0);
+                    m.mp = m.mp.min(m.max_mp);
+                }
+            }
+            let rlab = item.rarity.label();
+            let iname = item.name;
+            let atk_b = item.atk_bonus;
+            let hp_b = item.hp_bonus;
+            match item.slot {
+                WizSlot::Weapon => self.eq_weapon = Some(item),
+                WizSlot::Armor => self.eq_armor = Some(item),
+                WizSlot::Ring => self.eq_ring = Some(item),
+            }
+            self.log(format!("鑑定成功！ [{rlab}] {iname} を自動装備！(攻+{atk_b}/HP+{hp_b})"));
+        } else {
+            let rlab = item.rarity.label();
+            let iname = item.name;
+            let val = item.sell_value;
+            self.bag.push(item);
+            self.log(format!("鑑定: [{rlab}] {iname} (今の装備より弱め・売値{val}G)"));
+        }
+    }
+
+    pub fn sell_bag_extras(&mut self) {
+        let mut gained = 0u32;
+        let mut sold = 0usize;
+        self.bag.retain(|it| {
+            if it.identified {
+                gained += it.sell_value;
+                sold += 1;
+                false
+            } else {
+                true
+            }
+        });
+        if sold == 0 {
+            self.log("売却できる鑑定済みの余剰品がない。");
+            return;
+        }
+        self.gold += gained;
+        self.log(format!("余剰品 {sold} 点を売却！ +{gained}G (所持:{0}G)", self.gold));
+    }
+
     pub fn buy_boltac(&mut self, slot: usize) {
         match slot {
             0 => {
@@ -777,11 +1012,11 @@ impl Wiz98 {
             WizView::Town => (
                 "リルガミン城下町 — EDGE OF TOWN",
                 vec![
-                    format!("所持金: {}G   回復薬: {}個   到達階層: B{}F (最深 B{}F)", self.gold, self.potions, self.floor, self.best_floor),
+                    format!("所持金: {}G  秘薬: {}  未鑑定: {}個  伝承: {}/5  最深: B{}F", self.gold, self.potions, self.unidentified_count(), self.lore_seen.iter().filter(|&&b| b).count(), self.best_floor),
                     "".into(),
-                    "[1] 迷宮へ出発 (MAZE)         — 3Dダンジョン探索・戦闘".into(),
+                    "[1] 迷宮へ出発 (MAZE)         — 3Dダンジョン・石碑・宝箱".into(),
                     "[2] 訓練場 (TRAINING)         — 80Gで仲間を鍛錬 (HP/攻撃UP)".into(),
-                    "[3] ボルタック商店 (BOLTAC'S) — 武器・防具・回復の秘薬を購入".into(),
+                    "[3] ボルタック商店 (BOLTAC'S) — 武具・秘薬・鑑定・売却".into(),
                     "[4] カント寺院 (TEMPLE)       — 倒れた仲間の蘇生・全回復の祈り".into(),
                     "[5] 冒険者の宿 (INN)          — 20Gで宿泊 (HP/MP全回復)".into(),
                 ],
@@ -802,14 +1037,14 @@ impl Wiz98 {
             WizView::Boltac => (
                 "ボルタック商店 — BOLTAC'S TRADING POST",
                 vec![
-                    format!("所持金: {}G   現在の秘薬: {}個   武器Lv:{}  防具Lv:{}", self.gold, self.potions, self.weapon_tier, self.armor_tier),
-                    "".into(),
+                    format!("所持金: {}G  秘薬: {}  未鑑定: {}個  余剰鑑定済: {}個", self.gold, self.potions, self.unidentified_count(), self.bag.iter().filter(|i| i.identified).count()),
                     "[1] ブロードソード    (全員 攻撃+4)   — 120G".into(),
                     "[2] ミスリルブレード  (全員 攻撃+8)   — 280G".into(),
                     "[3] チェインメイル    (全員 HP+16)    — 140G".into(),
                     "[4] プレートアーマー  (全員 HP+30)    — 300G".into(),
                     "[5] 回復の秘薬        (迷宮でP:全回復)—  60G".into(),
-                    "[ESC / 0] 城下町へ戻る".into(),
+                    "[6] 未鑑定品を鑑定    (強ければ自動装備) — 30G".into(),
+                    "[7] 鑑定済の余剰品を売却  [ESC / 0] 戻る".into(),
                 ],
             ),
             WizView::Temple => (
@@ -1060,6 +1295,7 @@ impl Wiz98 {
                     WizTile::Floor => "#151526",
                     WizTile::StairsDown => "#ffd84d",
                     WizTile::Chest => "#ff8c2e",
+                    WizTile::Event => "#54ffff",
                 };
                 ctx.set_fill_style_str(col);
                 ctx.fill_rect(mx0 + x as f64 * cell, my0 + y as f64 * cell, cell - 1.0, cell - 1.0);
@@ -1192,5 +1428,36 @@ mod tests {
         g.stay_inn();
         assert_eq!(g.party[0].hp, g.party[0].max_hp);
         assert_eq!(g.party[3].mp, g.party[3].max_mp);
+    }
+
+    #[test]
+    fn story_and_loot_identify_work() {
+        let mut g = Wiz98::new(11, 1);
+        assert!(g.tiles.iter().any(|&t| t == WizTile::Event));
+
+        g.gold = 300;
+        let item = g.roll_unidentified_item(true);
+        assert!(!item.identified);
+        g.bag.push(item);
+        assert_eq!(g.unidentified_count(), 1);
+        let atk_before = g.party[0].atk + g.party[0].max_hp;
+        g.identify_next_item();
+        assert_eq!(g.unidentified_count(), 0);
+        assert!(g.party[0].atk + g.party[0].max_hp >= atk_before);
+
+        // Push a weaker identified item and sell it
+        g.bag.push(WizItem {
+            name: "錆びた鉄剣",
+            slot: WizSlot::Weapon,
+            rarity: WizRarity::Common,
+            atk_bonus: 1,
+            hp_bonus: 0,
+            mp_bonus: 0,
+            identified: true,
+            sell_value: 45,
+        });
+        let gold_before = g.gold;
+        g.sell_bag_extras();
+        assert_eq!(g.gold, gold_before + 45);
     }
 }

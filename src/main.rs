@@ -3392,6 +3392,8 @@ mod app {
                             "3" => { ev.prevent_default(); st.wiz_98.buy_boltac(2); }
                             "4" => { ev.prevent_default(); st.wiz_98.buy_boltac(3); }
                             "5" => { ev.prevent_default(); st.wiz_98.buy_boltac(4); }
+                            "6" => { ev.prevent_default(); st.wiz_98.identify_next_item(); }
+                            "7" => { ev.prevent_default(); st.wiz_98.sell_bag_extras(); }
                             _ => return,
                         },
                         WizView::Temple => match key.as_str() {
