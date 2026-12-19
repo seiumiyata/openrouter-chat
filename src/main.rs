@@ -1231,7 +1231,7 @@ mod app {
             ("6. WIZ-98", "一人称3D迷宮RPG (ウィザードリィ風)", "[NEW!]"),
         ];
         for (i, (name, desc, badge)) in entries.iter().enumerate() {
-            let row = 6 + i * 2;
+            let row = 5 + i * 2;
             let sel = i == state.game_menu_idx;
             let (fg, bg) = if sel {
                 (Color::Black, Color::Cyan)
@@ -1248,16 +1248,16 @@ mod app {
         }
 
         buf.put_str(
-            14,
+            18,
             4,
-            "Ver.1 CLASSIC: hjkl/矢印 >階段 q薬 r巻物 e食料  |  Ver.2 NEO: 1/2/3スキル",
+            "1-3: ローグ/ARPG  |  4: EXILE-98  |  5: 数独  |  6: WIZ-98 (B1F-B10F)",
             Color::White,
             Color::Black,
         );
         buf.put_str(
-            16,
+            19,
             4,
-            "Ver.3 ACTION : WASD/矢印移動  Space/Z:斬撃  Shift/X:回避  C:魔法",
+            "操作: ↑/↓ または数字キー 1-6 / ENTER で起動 / ESC でメインメニュー",
             Color::DimWhite,
             Color::Black,
         );
@@ -3094,7 +3094,7 @@ mod app {
                         let mut st = state.borrow_mut();
                         st.game_menu_idx = 5;
                         st.game_mode = GameMode::Wiz98;
-                        st.set_status("WIZ-98 | ↑W:前進 ←→AD:旋回 ↓S:反転 C:休憩 >:階段 戦闘1-4", Color::Cyan);
+                        st.set_status("WIZ-98 | ↑W:前進 ←→AD:旋回 ↓S:反転 T:街 C:休憩 >:階段 戦闘1-6 罠1-3", Color::Cyan);
                         render(&st);
                     }
                     "Enter" => {
@@ -3123,7 +3123,7 @@ mod app {
                             }
                             _ => {
                                 st.game_mode = GameMode::Wiz98;
-                                st.set_status("WIZ-98 | ↑W:前進 ←→AD:旋回 ↓S:反転 C:休憩 >:階段 戦闘1-4", Color::Cyan);
+                                st.set_status("WIZ-98 | ↑W:前進 ←→AD:旋回 ↓S:反転 T:街 C:休憩 >:階段 戦闘1-6 罠1-3", Color::Cyan);
                             }
                         }
                         render(&st);
@@ -3136,7 +3136,7 @@ mod app {
                         "Escape" => {
                             ev.prevent_default();
                             st.game_mode = GameMode::Menu;
-                            st.set_status("GAMES | ↑↓/1-3/ENTER で選択 / ESCでメニュー", Color::Green);
+                            st.set_status("GAMES | ↑↓/1-6/ENTER で選択 / ESCでメニュー", Color::Green);
                         }
                         "ArrowUp" | "k" => {
                             ev.prevent_default();
@@ -3184,7 +3184,7 @@ mod app {
                         "Escape" => {
                             ev.prevent_default();
                             st.game_mode = GameMode::Menu;
-                            st.set_status("GAMES | ↑↓/1-3/ENTER で選択 / ESCでメニュー", Color::Green);
+                            st.set_status("GAMES | ↑↓/1-6/ENTER で選択 / ESCでメニュー", Color::Green);
                         }
                         "ArrowUp" | "k" | "w" | "W" => {
                             ev.prevent_default();
@@ -3250,7 +3250,7 @@ mod app {
                             ev.prevent_default();
                             st.action_98.input = Default::default();
                             st.game_mode = GameMode::Menu;
-                            st.set_status("GAMES | ↑↓/1-3/ENTER で選択 / ESCでメニュー", Color::Green);
+                            st.set_status("GAMES | ↑↓/1-6/ENTER で選択 / ESCでメニュー", Color::Green);
                             render(&st);
                             return;
                         }
@@ -3280,7 +3280,7 @@ mod app {
                             ev.prevent_default();
                             st.exile_98.input = Default::default();
                             st.game_mode = GameMode::Menu;
-                            st.set_status("GAMES | ↑↓/1-5/ENTER で選択 / ESCでメニュー", Color::Green);
+                            st.set_status("GAMES | ↑↓/1-6/ENTER で選択 / ESCでメニュー", Color::Green);
                             render(&st);
                             return;
                         }
@@ -3332,7 +3332,7 @@ mod app {
                         "Escape" => {
                             ev.prevent_default();
                             st.game_mode = GameMode::Menu;
-                            st.set_status("GAMES | ↑↓/1-5/ENTER で選択 / ESCでメニュー", Color::Green);
+                            st.set_status("GAMES | ↑↓/1-6/ENTER で選択 / ESCでメニュー", Color::Green);
                             render(&st);
                             return;
                         }
