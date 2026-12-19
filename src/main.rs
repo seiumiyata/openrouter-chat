@@ -186,6 +186,7 @@ mod app {
         sudoku_98: Sudoku98,
         wiz_98: Wiz98,
         sprites: SpriteBank,
+        help_page: usize,
         // Login gate state
         authenticated: bool,
         login_busy: bool,
@@ -298,6 +299,7 @@ mod app {
                 },
                 game_mode: GameMode::Menu,
                 game_menu_idx: 0,
+                help_page: 0,
                 classic_rogue: ClassicRogue::new(js_sys::Date::now() as u32),
                 rogue_neo: RogueNeo::new(
                     (js_sys::Date::now() as u32) ^ 0x5A5A_1234,
@@ -1263,46 +1265,94 @@ mod app {
         );
     }
 
-    fn render_help(buf: &mut TextBuffer) {
+    fn render_help(buf: &mut TextBuffer, page: usize) {
+        let title = match page {
+            0 => "HELP 1/3 - 基本操作・AIチャット・草の根BBS",
+            1 => "HELP 2/3 - ゲーム広場 (1〜5)",
+            _ => "HELP 3/3 - WIZ-98 (3D迷宮RPG・街・転職)",
+        };
         buf.draw_box(
             1,
             0,
             21,
             80,
-            Some("HELP - キーボード操作ガイド"),
+            Some(title),
             Color::Blue,
             Color::Cyan,
             Color::Black,
         );
-        let rows: &[(&str, &str, Color)] = &[
-            ("グローバル共通", "", Color::Yellow),
-            ("  F1", "ヘルプ画面を開く", Color::White),
-            ("  F2", "AIチャット画面を開く", Color::White),
-            ("  F3", "草の根BBS画面を開く (Phase 2)", Color::White),
-            ("  F4", "設定・OpenRouterモデル選択を開く", Color::White),
-            ("  F5", "ミニゲーム広場を開く (Phase 3)", Color::White),
-            ("  ESC", "メニューへ戻る / 入力キャンセル", Color::White),
-            ("", "", Color::White),
-            ("メニュー画面", "", Color::Yellow),
-            ("  ↑/↓ または j/k", "項目移動", Color::White),
-            ("  1 〜 5", "各画面へダイレクト移動", Color::White),
-            ("  Enter", "選択中の項目を開く", Color::White),
-            ("", "", Color::White),
-            ("AIチャット画面", "", Color::Yellow),
-            ("  Enter", "メッセージ送信 (日本語IME変換中は誤送信しません)", Color::White),
-            ("  ↑/↓ / PgUp/PgDn", "会話履歴をスクロール", Color::White),
-            ("  F6 / Ctrl+L", "会話履歴をクリア", Color::White),
-            ("", "", Color::White),
-            ("APIキー保護: Cloudflare Workers Proxy利用時はブラウザ保存不要。", "", Color::Green),
-        ];
+        let rows: &[(&str, &str, Color)] = match page {
+            0 => &[
+                ("グローバル共通", "", Color::Yellow),
+                ("  F1 / F2 / F3", "ヘルプ / AIチャット / 草の根BBS", Color::White),
+                ("  F4 / F5 / ESC", "設定(モデル選択) / ゲーム広場 / 戻る", Color::White),
+                ("メインメニュー", "", Color::Yellow),
+                ("  ↑↓ (j/k) / 1-5", "項目移動 / 各画面へダイレクト移動", Color::White),
+                ("  Enter", "選択中の項目を開く", Color::White),
+                ("AIチャット画面", "", Color::Yellow),
+                ("  Enter", "送信 (日本語IME変換中は誤送信しません)", Color::White),
+                ("  ↑↓ / PgUp/PgDn", "会話履歴をスクロール", Color::White),
+                ("  F6 / Ctrl+L", "会話履歴をクリア", Color::White),
+                ("草の根BBS (50人住人ペルソナ)", "", Color::Yellow),
+                ("  ↑↓ / Enter / ESC", "スレッド・一覧移動 / 開く / 戻る", Color::White),
+                ("  N / R / H", "新規スレ立て / 返信 / ハンドル名変更", Color::White),
+                ("  F6 / F7 / F8", "自動投稿ON/OFF / 単発AI投稿 / 10件連投", Color::White),
+                ("APIキー保護: Cloudflare Workers Proxy利用時はブラウザ保存不要。", "", Color::Green),
+                ("※自動BBSは無料OpenRouterモデルを裏で自動切替します。", "", Color::DimWhite),
+            ],
+            1 => &[
+                ("1. CLASSIC ROGUE (80x25 ASCII 古き良きローグ)", "", Color::Yellow),
+                ("  hjkl / 矢印", "移動・攻撃  >:階段  q:薬  r:巻物  e:食料", Color::White),
+                ("  ESC", "ゲーム広場メニューへ戻る", Color::White),
+                ("", "", Color::White),
+                ("2. ROGUE-98 NEO (640x400 ドット絵スクロールローグ)", "", Color::Yellow),
+                ("  矢印 / hjkl / WASD", "移動・攻撃  >:階段  q:薬  1/2/3:スキル", Color::White),
+                ("", "", Color::White),
+                ("3. ACTION-98 (POE2風ダークARPG・スクロール)", "", Color::Yellow),
+                ("  WASD / 矢印", "移動  Space/Z:斬撃  Shift/X:回避  C:魔法", Color::White),
+                ("", "", Color::White),
+                ("4. EXILE-98 (POE2風ハクスラARPG)", "", Color::Yellow),
+                ("  WASD / 矢印", "移動  Z/SPC:斬撃  X/SHF:回避  C:炎  V:氷", Color::White),
+                ("  1 / 2 / E", "回復瓶 / マナ瓶 / 拾った装備を装着", Color::White),
+                ("", "", Color::White),
+                ("5. SUDOKU-98 (9x9 クラシック数独)", "", Color::Yellow),
+                ("  矢印/hjkl / 1-9", "移動 / 数字入力  0/BS:消去  M:メモ切替", Color::White),
+                ("  H / D / N", "ヒント / 難易度切替 / 新規問題", Color::White),
+            ],
+            _ => &[
+                ("6. WIZ-98 (B1F〜B10F 16x16 一人称3D迷宮RPG)", "", Color::Yellow),
+                ("  ↑W / ↓S / ←→AD", "前進 / 反転 / 左右旋回", Color::White),
+                ("  > / C / P / T", "階段降り / キャンプ休憩 / 薬 / 街へ帰還", Color::White),
+                ("戦闘 (1〜3体グループ / 毒・麻痺 / B5F中ボス / B10F古竜)", "", Color::Yellow),
+                ("  1 / 2 / 3", "攻撃 / 全体炎 / 雷撃", Color::White),
+                ("  4 / 5 / 6 / P", "回復 / 治療 / 逃走 / 薬", Color::White),
+                ("罠付き宝箱 (毒針・爆弾・転移・警報)", "", Color::Yellow),
+                ("  1 / 2 / 3", "解除(盗賊・忍者ボーナス) / 強行 / 立ち去る", Color::White),
+                ("リルガミンの街 (Tキーでいつでも帰還)", "", Color::Yellow),
+                ("  訓練場 (1)", "メンバー育成 / Q/W/E/R で7職転職", Color::White),
+                ("   └ 職業7種", "戦士・騎士・盗賊・僧侶・魔術師・侍・忍者", Color::DimWhite),
+                ("  ボルタック商店(2)", "1-5:購入  6:未鑑定品を鑑定  7:一括売却", Color::White),
+                ("  カント寺院 (3)", "1:蘇生  2:状態異常治療", Color::White),
+                ("  冒険者の宿 (4)", "宿泊してHP/MP全回復 (状態保存は自動)", Color::White),
+                ("迷宮ギミック: 扉 / ダークゾーン / ワープ / 回転床 / 石碑", "", Color::Green),
+                ("オートセーブ: localStorage (wiz_98_save_v2) へ自動保存", "", Color::Green),
+            ],
+        };
         for (i, (k, v, col)) in rows.iter().enumerate() {
             if v.is_empty() {
                 buf.put_str(2 + i, 3, k, *col, Color::Black);
             } else {
-                buf.put_field(2 + i, 3, 22, k, Color::Cyan, Color::Black);
+                buf.put_field(2 + i, 3, 21, k, Color::Cyan, Color::Black);
                 buf.put_str(2 + i, 25, v, *col, Color::Black);
             }
         }
+        buf.put_str(
+            20,
+            3,
+            "ページ切替: ←/→  1/2/3  Tab  Space  |  ESC: メニューへ戻る",
+            Color::Yellow,
+            Color::Black,
+        );
     }
 
     fn sync_input_overlay(state: &AppState) {
@@ -1429,7 +1479,7 @@ mod app {
             ScreenId::Bbs => render_bbs(&mut buf, state),
             ScreenId::Games => render_games(&mut buf, state),
             ScreenId::Settings => render_settings(&mut buf, state),
-            ScreenId::Help => render_help(&mut buf),
+            ScreenId::Help => render_help(&mut buf, state.help_page),
         }
 
         render_status_row(&mut buf, state);
@@ -1832,7 +1882,7 @@ mod app {
                     st.set_status("GAMES | ↑↓/1/ENTER で CLASSIC ROGUE を開始 / ESCで戻る", Color::Green);
                 }
                 ScreenId::Help => {
-                    st.set_status("HELP | ESC でメニューに戻る", Color::Green);
+                    st.set_status("HELP | ←/→ / 1-3 / Tab でページ切替 / ESC でメニューに戻る", Color::Green);
                 }
             }
             render(&st);
@@ -3460,9 +3510,42 @@ mod app {
         }
 
         // Help screen
-        if key == "Escape" {
-            ev.prevent_default();
-            navigate_to(state, ScreenId::Menu);
+        match key.as_str() {
+            "Escape" => {
+                ev.prevent_default();
+                navigate_to(state, ScreenId::Menu);
+            }
+            "ArrowLeft" | "h" | "PageUp" => {
+                ev.prevent_default();
+                let mut st = state.borrow_mut();
+                st.help_page = if st.help_page == 0 { 2 } else { st.help_page - 1 };
+                render(&st);
+            }
+            "ArrowRight" | "l" | "Tab" | " " | "PageDown" => {
+                ev.prevent_default();
+                let mut st = state.borrow_mut();
+                st.help_page = (st.help_page + 1) % 3;
+                render(&st);
+            }
+            "1" => {
+                ev.prevent_default();
+                let mut st = state.borrow_mut();
+                st.help_page = 0;
+                render(&st);
+            }
+            "2" => {
+                ev.prevent_default();
+                let mut st = state.borrow_mut();
+                st.help_page = 1;
+                render(&st);
+            }
+            "3" => {
+                ev.prevent_default();
+                let mut st = state.borrow_mut();
+                st.help_page = 2;
+                render(&st);
+            }
+            _ => {}
         }
     }
 
