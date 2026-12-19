@@ -2,11 +2,11 @@ mod action_98;
 mod bbs;
 mod bbs_personas;
 mod client;
-mod exile_98;
 mod rogue_classic;
 mod rogue_neo;
 mod screen;
 mod sprites;
+mod sudoku_98;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {}
@@ -24,10 +24,10 @@ mod app {
         ChatRequest, FREE_ROUTER_ID, DEFAULT_MODEL_ID, Message, ModelFilter, ModelInfo,
         ModelsResponse, SseEvent, filter_models, parse_sse_line,
     };
-    use crate::exile_98::Exile98;
     use crate::rogue_classic::ClassicRogue;
     use crate::rogue_neo::RogueNeo;
     use crate::sprites::SpriteBank;
+    use crate::sudoku_98::Sudoku98;
     use crate::screen::{
         Color, ScreenId, TextBuffer, ellipsis_cols, pad_right_cols, truncate_cols, wrap_text,
     };
@@ -56,12 +56,12 @@ mod app {
     const MODELS_CACHE_STORAGE: &str = "openrouter_models_cache";
     const ROGUE_NEO_BEST_STORAGE: &str = "rogue_neo_best_floor";
     const ACTION_98_BEST_STORAGE: &str = "action_98_best_wave";
-    const EXILE_98_BEST_STORAGE: &str = "exile_98_best_wave";
+    const SUDOKU_98_SOLVED_STORAGE: &str = "sudoku_98_solved";
 
     const MENU_ITEMS: &[(&str, &str, ScreenId)] = &[
         ("1. AI CHAT", "OpenRouter LLM 対話ターミナル", ScreenId::Chat),
         ("2. BBS", "草の根掲示板 (住人50人 / AI自動投稿)", ScreenId::Bbs),
-        ("3. GAMES", "ローグ & ARPG 広場 (全4作プレイ可)", ScreenId::Games),
+        ("3. GAMES", "ゲーム広場 (ローグ3作 + 数独)", ScreenId::Games),
         ("4. SETUP / MODELS", "Proxy・APIキー・モデル設定", ScreenId::Settings),
         ("5. HELP", "操作ガイド・キーボード一覧", ScreenId::Help),
     ];
@@ -72,7 +72,7 @@ mod app {
         ClassicRogue,
         RogueNeo,
         Action98,
-        Exile98,
+        Sudoku98,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,7 +172,7 @@ mod app {
         classic_rogue: ClassicRogue,
         rogue_neo: RogueNeo,
         action_98: Action98,
-        exile_98: Exile98,
+        sudoku_98: Sudoku98,
         sprites: SpriteBank,
         // Login gate state
         authenticated: bool,
@@ -294,9 +294,9 @@ mod app {
                     (js_sys::Date::now() as u32) ^ 0xCAFE_9801,
                     load_setting(ACTION_98_BEST_STORAGE).parse().unwrap_or(1),
                 ),
-                exile_98: Exile98::new(
-                    (js_sys::Date::now() as u32) ^ 0xE711_E980,
-                    load_setting(EXILE_98_BEST_STORAGE).parse().unwrap_or(1),
+                sudoku_98: Sudoku98::new(
+                    (js_sys::Date::now() as u32) ^ 0x50D0_9801,
+                    load_setting(SUDOKU_98_SOLVED_STORAGE).parse().unwrap_or(0),
                 ),
                 sprites: SpriteBank::new(),
                 authenticated: !needs_login,
@@ -1175,13 +1175,17 @@ mod app {
             state.classic_rogue.render(buf);
             return;
         }
+        if state.game_mode == GameMode::Sudoku98 {
+            state.sudoku_98.render(buf);
+            return;
+        }
 
         buf.draw_box(
             1,
             0,
             21,
             80,
-            Some("GAMES - PC-98 ローグライク広場"),
+            Some("GAMES - PC-98 ゲーム広場"),
             Color::Blue,
             Color::Cyan,
             Color::Black,
@@ -1189,16 +1193,16 @@ mod app {
         buf.put_str(
             3,
             4,
-            "遊ぶバージョンを選択してください (↑/↓/1-3/ENTER):",
+            "遊ぶゲームを選択してください (↑/↓/1-4/ENTER):",
             Color::Yellow,
             Color::Black,
         );
 
         let entries = [
             ("1. CLASSIC ROGUE", "80x25 ASCII 古き良きローグ", "[PLAYABLE]"),
-            ("2. ROGUE-98 NEO", "PC-98ドット絵風 × 現代アレンジ", "[PLAYABLE]"),
-            ("3. ACTION-98", "リアル頭身ダークARPGローグ", "[PLAYABLE]"),
-            ("4. EXILE-98", "POE2風ハクスラARPG (装備/瓶/Boss)", "[NEW!]"),
+            ("2. ROGUE-98 NEO", "PC-98ドット絵風 × スクロールローグ", "[PLAYABLE]"),
+            ("3. ACTION-98", "POE2風ダークARPG (スクロール対応)", "[PLAYABLE]"),
+            ("4. SUDOKU-98", "9x9 クラシック数独 (メモ/ヒント付)", "[NEW!]"),
         ];
         for (i, (name, desc, badge)) in entries.iter().enumerate() {
             let row = 6 + i * 2;
@@ -1366,10 +1370,7 @@ mod app {
     fn draw_canvas(state: &AppState) {
         let canvas: HtmlCanvasElement = get_el("game-canvas");
         let show = state.screen == ScreenId::Games
-            && matches!(
-                state.game_mode,
-                GameMode::RogueNeo | GameMode::Action98 | GameMode::Exile98
-            );
+            && matches!(state.game_mode, GameMode::RogueNeo | GameMode::Action98);
         if !show {
             let _ = canvas.class_list().add_1("hidden");
             return;
@@ -1381,7 +1382,6 @@ mod app {
             match state.game_mode {
                 GameMode::RogueNeo => state.rogue_neo.draw(&ctx, &state.sprites),
                 GameMode::Action98 => state.action_98.draw(&ctx, &state.sprites),
-                GameMode::Exile98 => state.exile_98.draw(&ctx, &state.sprites),
                 _ => {}
             }
         }
@@ -3013,8 +3013,8 @@ mod app {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
                         st.game_menu_idx = 3;
-                        st.game_mode = GameMode::Exile98;
-                        st.set_status("EXILE-98 | WASD:移動 Z/SPC:斬撃 X/SHF:回避 C:炎 V:氷 1/2:瓶 E:装備", Color::Yellow);
+                        st.game_mode = GameMode::Sudoku98;
+                        st.set_status("SUDOKU-98 | 矢印:移動  1-9:入力  0/BS:消去  M:メモ  H:ヒント  D:難易度  N:新規", Color::Green);
                         render(&st);
                     }
                     "Enter" => {
@@ -3034,8 +3034,8 @@ mod app {
                                 st.set_status("ACTION-98 | WASD/矢印:移動  Space/Z:斬撃  Shift/X:回避  C:魔法", Color::Green);
                             }
                             _ => {
-                                st.game_mode = GameMode::Exile98;
-                                st.set_status("EXILE-98 | WASD:移動 Z/SPC:斬撃 X/SHF:回避 C:炎 V:氷 1/2:瓶 E:装備", Color::Yellow);
+                                st.game_mode = GameMode::Sudoku98;
+                                st.set_status("SUDOKU-98 | 矢印:移動  1-9:入力  0/BS:消去  M:メモ  H:ヒント  D:難易度  N:新規", Color::Green);
                             }
                         }
                         render(&st);
@@ -3185,58 +3185,38 @@ mod app {
                     save_setting(ACTION_98_BEST_STORAGE, &st.action_98.best_wave.to_string());
                     draw_canvas(&st);
                 }
-                GameMode::Exile98 => {
+                GameMode::Sudoku98 => {
                     let mut st = state.borrow_mut();
                     match key.as_str() {
                         "Escape" => {
                             ev.prevent_default();
-                            st.exile_98.input = Default::default();
                             st.game_mode = GameMode::Menu;
                             st.set_status("GAMES | ↑↓/1-4/ENTER で選択 / ESCでメニュー", Color::Green);
                             render(&st);
                             return;
                         }
-                        "ArrowUp" | "w" | "W" => { ev.prevent_default(); st.exile_98.input.up = true; }
-                        "ArrowDown" | "s" | "S" => { ev.prevent_default(); st.exile_98.input.down = true; }
-                        "ArrowLeft" | "a" | "A" => { ev.prevent_default(); st.exile_98.input.left = true; }
-                        "ArrowRight" | "d" | "D" => { ev.prevent_default(); st.exile_98.input.right = true; }
-                        " " | "z" | "Z" => {
-                            ev.prevent_default();
-                            st.exile_98.input.attack = true;
-                            st.exile_98.trigger_attack();
-                        }
-                        "Shift" | "x" | "X" => { ev.prevent_default(); st.exile_98.trigger_roll(); }
-                        "c" | "C" => { ev.prevent_default(); st.exile_98.trigger_fireball(); }
-                        "v" | "V" => { ev.prevent_default(); st.exile_98.trigger_frostwave(); }
-                        "e" | "E" => { ev.prevent_default(); st.exile_98.try_pickup_loot(); }
-                        "1" => {
-                            ev.prevent_default();
-                            if !st.exile_98.perk_choices.is_empty() {
-                                st.exile_98.choose_perk(0);
-                            } else {
-                                st.exile_98.use_life_flask();
+                        "ArrowUp" | "w" | "W" | "k" | "K" => { ev.prevent_default(); st.sudoku_98.move_cursor(-1, 0); }
+                        "ArrowDown" | "s" | "S" | "j" | "J" => { ev.prevent_default(); st.sudoku_98.move_cursor(1, 0); }
+                        "ArrowLeft" | "a" | "A" => { ev.prevent_default(); st.sudoku_98.move_cursor(0, -1); }
+                        "ArrowRight" | "l" | "L" => { ev.prevent_default(); st.sudoku_98.move_cursor(0, 1); }
+                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
+                            if let Ok(d) = key.parse::<u8>() {
+                                ev.prevent_default();
+                                st.sudoku_98.input_digit(d);
                             }
                         }
-                        "2" => {
+                        "0" | "Backspace" | "Delete" | " " => {
                             ev.prevent_default();
-                            if !st.exile_98.perk_choices.is_empty() {
-                                st.exile_98.choose_perk(1);
-                            } else {
-                                st.exile_98.use_mana_flask();
-                            }
+                            st.sudoku_98.clear_cell();
                         }
-                        "3" => {
-                            ev.prevent_default();
-                            st.exile_98.choose_perk(2);
-                        }
-                        "r" | "R" | "Enter" if st.exile_98.game_over || key == "r" || key == "R" => {
-                            ev.prevent_default();
-                            st.exile_98.restart(js_sys::Date::now() as u32);
-                        }
-                        _ => {}
+                        "m" | "M" => { ev.prevent_default(); st.sudoku_98.toggle_memo(); }
+                        "h" | "H" => { ev.prevent_default(); st.sudoku_98.use_hint(); }
+                        "d" | "D" => { ev.prevent_default(); st.sudoku_98.cycle_difficulty(); }
+                        "n" | "N" => { ev.prevent_default(); st.sudoku_98.generate(); }
+                        _ => return,
                     }
-                    save_setting(EXILE_98_BEST_STORAGE, &st.exile_98.best_wave.to_string());
-                    draw_canvas(&st);
+                    save_setting(SUDOKU_98_SOLVED_STORAGE, &st.sudoku_98.solved_count.to_string());
+                    render(&st);
                 }
             }
             return;
@@ -3251,25 +3231,14 @@ mod app {
 
     fn handle_global_keyup(state: &Rc<RefCell<AppState>>, ev: &KeyboardEvent) {
         let mut st = state.borrow_mut();
-        if st.screen != ScreenId::Games {
+        if st.screen != ScreenId::Games || st.game_mode != GameMode::Action98 {
             return;
         }
-        match st.game_mode {
-            GameMode::Action98 => match ev.key().as_str() {
-                "ArrowUp" | "w" | "W" => st.action_98.input.up = false,
-                "ArrowDown" | "s" | "S" => st.action_98.input.down = false,
-                "ArrowLeft" | "a" | "A" => st.action_98.input.left = false,
-                "ArrowRight" | "d" | "D" => st.action_98.input.right = false,
-                _ => {}
-            },
-            GameMode::Exile98 => match ev.key().as_str() {
-                "ArrowUp" | "w" | "W" => st.exile_98.input.up = false,
-                "ArrowDown" | "s" | "S" => st.exile_98.input.down = false,
-                "ArrowLeft" | "a" | "A" => st.exile_98.input.left = false,
-                "ArrowRight" | "d" | "D" => st.exile_98.input.right = false,
-                " " | "z" | "Z" => st.exile_98.input.attack = false,
-                _ => {}
-            },
+        match ev.key().as_str() {
+            "ArrowUp" | "w" | "W" => st.action_98.input.up = false,
+            "ArrowDown" | "s" | "S" => st.action_98.input.down = false,
+            "ArrowLeft" | "a" | "A" => st.action_98.input.left = false,
+            "ArrowRight" | "d" | "D" => st.action_98.input.right = false,
             _ => {}
         }
     }
@@ -3339,13 +3308,6 @@ mod app {
                         s.action_98.step(dt);
                         if s.action_98.best_wave > prev_best {
                             save_setting(ACTION_98_BEST_STORAGE, &s.action_98.best_wave.to_string());
-                        }
-                        draw_canvas(&s);
-                    } else if s.screen == ScreenId::Games && s.game_mode == GameMode::Exile98 {
-                        let prev_best = s.exile_98.best_wave;
-                        s.exile_98.step(dt);
-                        if s.exile_98.best_wave > prev_best {
-                            save_setting(EXILE_98_BEST_STORAGE, &s.exile_98.best_wave.to_string());
                         }
                         draw_canvas(&s);
                     } else if s.screen == ScreenId::Bbs && s.bbs_auto_enabled && !s.bbs_ai_generating {
