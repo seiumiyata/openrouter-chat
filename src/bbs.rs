@@ -484,6 +484,7 @@ impl BbsStore {
             ],
         );
 
+        crate::bbs_extra_seed::append_extra_posts(&mut s);
         s
     }
 

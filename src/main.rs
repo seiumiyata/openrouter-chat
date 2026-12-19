@@ -1,5 +1,6 @@
 mod action_98;
 mod bbs;
+mod bbs_extra_seed;
 mod bbs_personas;
 mod client;
 mod exile_98;
