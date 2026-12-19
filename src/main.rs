@@ -1,5 +1,6 @@
 mod action_98;
 mod bbs;
+mod bbs_personas;
 mod client;
 mod rogue_classic;
 mod rogue_neo;
@@ -11,7 +12,11 @@ fn main() {}
 #[cfg(target_arch = "wasm32")]
 mod app {
     use crate::action_98::Action98;
-    use crate::bbs::{BBS_STORAGE_KEY, BOARDS, BbsStore};
+    use crate::bbs::{
+        AUTO_BBS_FREE_MODELS, BBS_STORAGE_KEY, BOARDS, BbsStore, MAX_AUTO_THREADS_PER_BOARD,
+        MAX_POSTS_PER_THREAD, parse_new_thread_response, sanitize_bbs_text,
+    };
+    use crate::bbs_personas::{next_rand, pick_board_for, pick_persona};
     use crate::client::{
         ChatRequest, FREE_ROUTER_ID, DEFAULT_MODEL_ID, Message, ModelFilter, ModelInfo,
         ModelsResponse, SseEvent, filter_models, parse_sse_line,
@@ -146,6 +151,12 @@ mod app {
         bbs_scroll: usize,
         bbs_input_mode: BbsInputMode,
         bbs_ai_generating: bool,
+        bbs_auto_enabled: bool,
+        bbs_auto_next_ms: f64,
+        bbs_auto_session_posts: u32,
+        bbs_auto_model_idx: usize,
+        bbs_auto_rng: u64,
+        bbs_auto_last_note: String,
         // Games state
         game_mode: GameMode,
         game_menu_idx: usize,
@@ -251,6 +262,12 @@ mod app {
                 bbs_scroll: 0,
                 bbs_input_mode: BbsInputMode::None,
                 bbs_ai_generating: false,
+                bbs_auto_enabled: false,
+                bbs_auto_next_ms: 0.0,
+                bbs_auto_session_posts: 0,
+                bbs_auto_model_idx: 0,
+                bbs_auto_rng: (js_sys::Date::now() as u64) ^ 0xA5A5_5A5A_1357_2468,
+                bbs_auto_last_note: String::new(),
                 game_mode: GameMode::Menu,
                 game_menu_idx: 0,
                 classic_rogue: ClassicRogue::new(js_sys::Date::now() as u32),
@@ -950,13 +967,23 @@ mod app {
                     Color::Green,
                     Color::Black,
                 );
-                buf.put_str(
-                    16,
-                    4,
-                    "機能: 新規スレ(N) / レス投稿(R/Enter) / スレ削除(D) / AI住人レス(F6)",
-                    Color::DimWhite,
-                    Color::Black,
-                );
+                let auto_line = if state.bbs_auto_enabled {
+                    let secs = (state.bbs_auto_next_ms / 1000.0).ceil().max(0.0) as u32;
+                    format!(
+                        "自動BBS: [ON] 次回まで約{secs}秒 (住人50人 / 無料モデル自動切替 / 今回{}件)",
+                        state.bbs_auto_session_posts
+                    )
+                } else {
+                    "自動BBS: [OFF] F6で50人の住人が各ボードに自動投稿 (無料モデル優先)".to_string()
+                };
+                let auto_col = if state.bbs_auto_enabled { Color::Yellow } else { Color::Cyan };
+                buf.put_field(16, 4, 72, &auto_line, auto_col, Color::Black);
+                let note = if state.bbs_auto_last_note.is_empty() {
+                    "機能: 新規スレ(N) / レス(R) / F6:自動ON/OFF / F7:今すぐ1人投稿".to_string()
+                } else {
+                    format!("最新: {}", state.bbs_auto_last_note)
+                };
+                buf.put_field(18, 4, 72, &note, Color::DimWhite, Color::Black);
             }
             BbsView::Threads => {
                 let board_name = BOARDS
@@ -964,7 +991,13 @@ mod app {
                     .map(|(n, _)| *n)
                     .unwrap_or("ボード");
                 let threads = state.bbs.threads_in_board(state.bbs_board_idx);
-                let title = format!("BBS [{board_name}] ({}スレ)", threads.len());
+                let auto_tag = if state.bbs_auto_enabled {
+                    let secs = (state.bbs_auto_next_ms / 1000.0).ceil().max(0.0) as u32;
+                    format!(" [AUTO:ON {secs}s]")
+                } else {
+                    " [AUTO:OFF]".to_string()
+                };
+                let title = format!("BBS [{board_name}] ({}スレ){auto_tag}", threads.len());
                 buf.draw_box(
                     1,
                     0,
@@ -1004,10 +1037,12 @@ mod app {
                 }
                 let input_title = match state.bbs_input_mode {
                     BbsInputMode::NewThreadTitle => "新規スレッドタイトル (ENTERで作成 / ESCで取消)",
-                    _ => "操作: ENTER:開く / N:新規スレ / D:削除 / ESC:ボード一覧",
+                    _ => "ENTER:開く / N:新規 / D:削除 / F6:自動ON/OFF / F7:1人投稿 / ESC:戻る",
                 };
                 let b_col = if state.bbs_input_mode == BbsInputMode::NewThreadTitle {
                     Color::Yellow
+                } else if state.bbs_auto_enabled {
+                    Color::Green
                 } else {
                     Color::DimWhite
                 };
@@ -1018,8 +1053,14 @@ mod app {
                 let tid = state.bbs_thread_id;
                 let thread = tid.and_then(|id| state.bbs.thread(id));
                 let title = if let Some(t) = thread {
-                    let ai_tag = if state.bbs_ai_generating { " [AI生成中]" } else { "" };
-                    format!("#{} {}{ai_tag}", t.id, ellipsis_cols(&t.title, 54))
+                    let ai_tag = if state.bbs_ai_generating {
+                        " [住人入力中...]"
+                    } else if state.bbs_auto_enabled {
+                        " [AUTO:ON]"
+                    } else {
+                        ""
+                    };
+                    format!("#{} {}{ai_tag}", t.id, ellipsis_cols(&t.title, 50))
                 } else {
                     "スレッド".to_string()
                 };
@@ -1037,12 +1078,12 @@ mod app {
                 let mut lines: Vec<(String, Color)> = Vec::new();
                 if let Some(t) = thread {
                     for p in &t.posts {
-                        let header_color = if p.author == "AI-9801" {
-                            Color::Green
-                        } else if p.author == "SYSOP" {
+                        let header_color = if p.author == "YOU" {
+                            Color::Cyan
+                        } else if p.author == "SYSOP" || p.author == "SYSOP見習い" {
                             Color::Yellow
                         } else {
-                            Color::Cyan
+                            Color::Green
                         };
                         lines.push((format!("[#{}] {}", p.id, p.author), header_color));
                         for wl in wrap_text(&p.body, 73) {
@@ -1065,11 +1106,11 @@ mod app {
 
                 let input_title = match state.bbs_input_mode {
                     BbsInputMode::Reply => "レス投稿 (>>1 で引用可 / ENTERで投稿 / ESCで取消)",
-                    _ => "操作: R/ENTER:レス / F6:AI住人レス / PgUp,PgDn:スクロール / ESC:戻る",
+                    _ => "R/ENTER:レス / F6:自動ON/OFF / F7:今すぐ1人 / PgUp,PgDn / ESC:戻る",
                 };
                 let b_col = if state.bbs_input_mode == BbsInputMode::Reply {
                     Color::Yellow
-                } else if state.bbs_ai_generating {
+                } else if state.bbs_ai_generating || state.bbs_auto_enabled {
                     Color::Green
                 } else {
                     Color::DimWhite
@@ -1988,27 +2029,112 @@ mod app {
         blur_input();
     }
 
-    fn trigger_bbs_ai_reply(state: &Rc<RefCell<AppState>>) {
-        let (tid, context, proxy_base, proxy_token, api_key, model) = {
+    const AUTO_BBS_SESSION_CAP: u32 = 25;
+
+    fn schedule_next_auto_ms(rng: &mut u64, backoff: bool) -> f64 {
+        let span = if backoff { 18_000 } else { 16_000 };
+        let base = if backoff { 25_000 } else { 14_000 };
+        (base + (next_rand(rng) % span)) as f64
+    }
+
+    fn toggle_bbs_auto(state: &Rc<RefCell<AppState>>) {
+        let mut st = state.borrow_mut();
+        st.bbs_auto_enabled = !st.bbs_auto_enabled;
+        if st.bbs_auto_enabled {
+            st.bbs_auto_session_posts = 0;
+            // Quick first post (2–4s) so toggling ON feels responsive
+            st.bbs_auto_next_ms = (2_000 + (next_rand(&mut st.bbs_auto_rng) % 2_500)) as f64;
+            st.set_status("自動BBS [ON] | 住人50人が各ボードに順次書き込みます (F6:停止 / F7:今すぐ)", Color::Yellow);
+        } else {
+            st.bbs_auto_next_ms = 0.0;
+            st.set_status("自動BBS [OFF] | F6:自動ON / F7:今すぐ1人投稿", Color::DimWhite);
+        }
+        render(&st);
+    }
+
+    fn trigger_bbs_persona_action(state: &Rc<RefCell<AppState>>, bias_thread_id: Option<u32>, is_manual: bool) {
+        enum ActionKind {
+            Reply(u32),
+            NewThread(usize),
+        }
+
+        let (persona, action, board_idx, system_prompt, user_prompt, proxy_base, proxy_token, api_key, start_model_idx) = {
             let mut st = state.borrow_mut();
             if st.bbs_ai_generating {
                 return;
             }
-            let Some(tid) = st.bbs_thread_id else {
-                st.set_status("スレッドを開いてから F6 を押してください", Color::Yellow);
-                render(&st);
-                return;
-            };
-            if !st.is_proxy_mode() && st.api_key.trim().is_empty() {
-                st.set_status("Proxy URL または APIキーを F4 (SETUP) で設定してください", Color::Red);
+            if !is_manual && st.bbs_auto_session_posts >= AUTO_BBS_SESSION_CAP {
+                st.bbs_auto_enabled = false;
+                st.set_status(
+                    format!("自動BBSを停止しました (今回の上限 {AUTO_BBS_SESSION_CAP} 件に到達 / F6で再開)"),
+                    Color::Yellow,
+                );
                 render(&st);
                 return;
             }
-            let Some(ctx) = st.bbs.build_ai_reply_context(tid) else {
+            if !st.is_proxy_mode() && st.api_key.trim().is_empty() {
+                if is_manual {
+                    st.set_status("Proxy URL または APIキーを F4 (SETUP) で設定してください", Color::Yellow);
+                    render(&st);
+                } else {
+                    st.bbs_auto_enabled = false;
+                }
                 return;
+            }
+
+            // Decide target board & thread:
+            // - If manual F7 inside a thread, 80% chance to reply right there.
+            // - Otherwise pick a random resident & their preferred board across the whole BBS.
+            let use_biased = bias_thread_id.is_some()
+                && (is_manual && (next_rand(&mut st.bbs_auto_rng) % 100) < 85
+                    || (!is_manual && (next_rand(&mut st.bbs_auto_rng) % 100) < 35));
+
+            let (persona, board_idx, action) = if use_biased
+                && let Some(tid) = bias_thread_id
+                && let Some(t) = st.bbs.thread(tid)
+                && t.posts.len() < MAX_POSTS_PER_THREAD
+            {
+                let b = t.board_idx;
+                let p = pick_persona(&mut st.bbs_auto_rng, Some(b));
+                (p, b, ActionKind::Reply(tid))
+            } else {
+                let p = pick_persona(&mut st.bbs_auto_rng, None);
+                let b = pick_board_for(p, &mut st.bbs_auto_rng);
+                let board_threads: Vec<(u32, usize)> = st
+                    .bbs
+                    .threads_in_board(b)
+                    .into_iter()
+                    .map(|t| (t.id, t.posts.len()))
+                    .collect();
+                let open_threads: Vec<u32> = board_threads
+                    .iter()
+                    .filter(|(_, len)| *len < MAX_POSTS_PER_THREAD)
+                    .map(|(id, _)| *id)
+                    .collect();
+                let want_new = open_threads.is_empty()
+                    || (board_threads.len() < MAX_AUTO_THREADS_PER_BOARD
+                        && (next_rand(&mut st.bbs_auto_rng) % 100) < p.new_thread_chance as u64);
+                if want_new {
+                    (p, b, ActionKind::NewThread(b))
+                } else {
+                    let pick_i = (next_rand(&mut st.bbs_auto_rng) as usize) % open_threads.len();
+                    (p, b, ActionKind::Reply(open_threads[pick_i]))
+                }
             };
+
+            let user_prompt = match action {
+                ActionKind::Reply(tid) => match st.bbs.build_persona_reply_context(tid, persona) {
+                    Some(c) => c,
+                    None => return,
+                },
+                ActionKind::NewThread(b) => st.bbs.build_new_thread_context(b, persona),
+            };
+
             st.bbs_ai_generating = true;
-            st.set_status("AI住人 (AI-9801) が返信を生成中...", Color::Yellow);
+            st.bbs_auto_model_idx = (st.bbs_auto_model_idx + 1) % AUTO_BBS_FREE_MODELS.len();
+            if is_manual {
+                st.set_status(format!("{} が書き込み中...", persona.handle), Color::Yellow);
+            }
             render(&st);
 
             let base = if st.is_proxy_mode() {
@@ -2021,37 +2147,92 @@ mod app {
             } else {
                 Some(st.proxy_token.trim().to_string())
             };
-            let model = if st.model.trim().is_empty() {
-                DEFAULT_MODEL_ID.to_string()
-            } else {
-                st.model.trim().to_string()
-            };
-            (tid, ctx, base, tok, st.api_key.trim().to_string(), model)
+            (
+                persona,
+                action,
+                board_idx,
+                persona.system_prompt(),
+                user_prompt,
+                base,
+                tok,
+                st.api_key.trim().to_string(),
+                st.bbs_auto_model_idx,
+            )
         };
 
-        let messages = vec![
-            Message::system("あなたはPC-98時代の草の根BBSに常駐する親切なAI住人「AI-9801」です。日本語で親しみやすく簡潔に返信します。"),
-            Message::user(context),
-        ];
-
+        let messages = vec![Message::system(system_prompt), Message::user(user_prompt)];
         let state_done = Rc::clone(state);
         spawn_local(async move {
-            let result = request_openrouter_once(proxy_base, proxy_token, api_key, model, messages).await;
-            let mut st = state_done.borrow_mut();
-            st.bbs_ai_generating = false;
-            match result {
-                Ok(reply) => {
-                    if let Some(t) = st.bbs.thread_mut(tid) {
-                        let pid = t.add_post("AI-9801", reply);
-                        st.persist_bbs();
-                        st.bbs_scroll = 0;
-                        st.set_status(format!("AI-9801 が #{pid} にレスしました"), Color::Green);
+            // Silently rotate through up to 3 live-verified free models on failure.
+            let mut got_text: Option<String> = None;
+            let try_count = AUTO_BBS_FREE_MODELS.len().min(3);
+            for offset in 0..try_count {
+                let model = AUTO_BBS_FREE_MODELS[(start_model_idx + offset) % AUTO_BBS_FREE_MODELS.len()].to_string();
+                if let Ok(raw) = request_openrouter_once(
+                    proxy_base.clone(),
+                    proxy_token.clone(),
+                    api_key.clone(),
+                    model,
+                    messages.clone(),
+                )
+                .await
+                {
+                    if let Some(clean) = sanitize_bbs_text(&raw) {
+                        got_text = Some(clean);
+                        break;
                     }
                 }
-                Err(err) => {
-                    st.set_status(format!("AIレス生成エラー: {err}"), Color::Red);
+            }
+
+            let mut st = state_done.borrow_mut();
+            st.bbs_ai_generating = false;
+
+            let Some(text) = got_text else {
+                // Silent backoff: never show ugly error popups or error posts for auto-BBS.
+                st.bbs_auto_next_ms = schedule_next_auto_ms(&mut st.bbs_auto_rng, true);
+                if is_manual {
+                    st.set_status("今は混み合っています。少し待ってから再度お試しください", Color::DimWhite);
+                }
+                render(&st);
+                return;
+            };
+
+            let board_name = BOARDS.get(board_idx).map(|(n, _)| *n).unwrap_or("雑談");
+            let mut posted = false;
+            match action {
+                ActionKind::Reply(tid) => {
+                    if let Some(t) = st.bbs.thread_mut(tid) {
+                        let pid = t.add_post(persona.handle, text);
+                        st.persist_bbs();
+                        if st.bbs_thread_id == Some(tid) {
+                            st.bbs_scroll = 0;
+                        }
+                        let note = format!("{} が「{board_name}」#{tid} に >>{pid}", persona.handle);
+                        st.bbs_auto_last_note = note.clone();
+                        st.set_status(note, Color::Green);
+                        posted = true;
+                    }
+                }
+                ActionKind::NewThread(b) => {
+                    if let Some((title, body)) = parse_new_thread_response(&text) {
+                        let tid = st.bbs.create_thread(b, title.clone(), persona.handle, body);
+                        st.persist_bbs();
+                        let note = format!(
+                            "{} が「{board_name}」に新スレ「{}」(#{tid})",
+                            persona.handle,
+                            ellipsis_cols(&title, 20)
+                        );
+                        st.bbs_auto_last_note = note.clone();
+                        st.set_status(note, Color::Green);
+                        posted = true;
+                    }
                 }
             }
+
+            if posted && !is_manual {
+                st.bbs_auto_session_posts = st.bbs_auto_session_posts.saturating_add(1);
+            }
+            st.bbs_auto_next_ms = schedule_next_auto_ms(&mut st.bbs_auto_rng, !posted);
             render(&st);
         });
     }
@@ -2516,6 +2697,19 @@ mod app {
                 return;
             }
 
+            if key == "F6" {
+                ev.prevent_default();
+                toggle_bbs_auto(state);
+                return;
+            }
+            if key == "F7" {
+                ev.prevent_default();
+                let bias_tid = state.borrow().bbs_thread_id;
+                let in_posts = view == BbsView::Posts;
+                trigger_bbs_persona_action(state, if in_posts { bias_tid } else { None }, true);
+                return;
+            }
+
             match view {
                 BbsView::Boards => match key.as_str() {
                     "Escape" => {
@@ -2682,10 +2876,6 @@ mod app {
                             render(&st);
                         }
                         focus_input_with_value("");
-                    }
-                    "F6" => {
-                        ev.prevent_default();
-                        trigger_bbs_ai_reply(state);
                     }
                     _ => {}
                 },
@@ -2972,7 +3162,7 @@ mod app {
             cb.forget();
         }
 
-        // Lightweight requestAnimationFrame loop (ticks only while ACTION-98 is active)
+        // Lightweight requestAnimationFrame loop (ticks ACTION-98 and auto-BBS timer)
         {
             let f: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(RefCell::new(None));
             let g = Rc::clone(&f);
@@ -2984,6 +3174,7 @@ mod app {
                 *prev = ts;
                 drop(prev);
 
+                let mut fire_bbs_auto: Option<Option<u32>> = None;
                 {
                     let mut s = st.borrow_mut();
                     if s.screen == ScreenId::Games && s.game_mode == GameMode::Action98 {
@@ -2993,7 +3184,24 @@ mod app {
                             save_setting(ACTION_98_BEST_STORAGE, &s.action_98.best_wave.to_string());
                         }
                         draw_canvas(&s);
+                    } else if s.screen == ScreenId::Bbs && s.bbs_auto_enabled && !s.bbs_ai_generating {
+                        let prev_sec = (s.bbs_auto_next_ms / 1000.0).ceil().max(0.0) as u32;
+                        s.bbs_auto_next_ms -= dt * 1000.0;
+                        let cur_sec = (s.bbs_auto_next_ms / 1000.0).ceil().max(0.0) as u32;
+                        if s.bbs_auto_next_ms <= 0.0 {
+                            let bias = if s.bbs_view == BbsView::Posts {
+                                s.bbs_thread_id
+                            } else {
+                                None
+                            };
+                            fire_bbs_auto = Some(bias);
+                        } else if cur_sec != prev_sec {
+                            render(&s);
+                        }
                     }
+                }
+                if let Some(bias_tid) = fire_bbs_auto {
+                    trigger_bbs_persona_action(&st, bias_tid, false);
                 }
 
                 let _ = window().request_animation_frame(
