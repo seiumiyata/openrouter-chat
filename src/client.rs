@@ -1,7 +1,7 @@
 use pulldown_cmark::{Event, Options, Parser, html};
 use serde::{Deserialize, Serialize};
 
-pub const MUSE_SPARK_CONTRIBUTOR_ID: &str = "meta/muse-spark-1.3-contributor";
+pub const MUSE_SPARK_CONTRIBUTOR_ID: &str = "meta/muse-spark-1.3";
 pub const FREE_ROUTER_ID: &str = "openrouter/free";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -72,6 +72,12 @@ impl ModelInfo {
 
     pub fn is_muse_spark_contributor_1_3(&self) -> bool {
         self.id == MUSE_SPARK_CONTRIBUTOR_ID
+            || self.id == "meta/muse-spark-1.3-contributor"
+            || self.id.starts_with("meta/muse-spark")
+    }
+
+    pub fn is_deepseek(&self) -> bool {
+        self.id.to_lowercase().contains("deepseek")
     }
 }
 
@@ -92,7 +98,9 @@ pub fn filter_models(models: &[ModelInfo], filter: ModelFilter, query: &str) -> 
     let mut filtered: Vec<ModelInfo> = models
         .iter()
         .filter(|m| match filter {
-            ModelFilter::Recommended => m.is_free() || m.is_muse_spark_contributor_1_3(),
+            ModelFilter::Recommended => {
+                m.is_free() || m.is_muse_spark_contributor_1_3() || m.is_deepseek()
+            }
             ModelFilter::FreeOnly => m.is_free(),
             ModelFilter::All => true,
         })
@@ -108,14 +116,18 @@ pub fn filter_models(models: &[ModelInfo], filter: ModelFilter, query: &str) -> 
 
     filtered.sort_by(|a, b| {
         let rank = |m: &ModelInfo| -> u8 {
-            if m.is_muse_spark_contributor_1_3() {
+            if m.id == MUSE_SPARK_CONTRIBUTOR_ID {
                 0
             } else if m.id == FREE_ROUTER_ID {
                 1
-            } else if m.is_free() {
+            } else if m.is_muse_spark_contributor_1_3() {
                 2
-            } else {
+            } else if m.is_free() {
                 3
+            } else if m.is_deepseek() {
+                4
+            } else {
+                5
             }
         };
         rank(a).cmp(&rank(b)).then_with(|| a.id.cmp(&b.id))

@@ -153,7 +153,9 @@ mod app {
             let proxy_token = load_setting(PROXY_TOKEN_STORAGE);
             let api_key = load_setting(KEY_STORAGE);
             let saved_model = load_setting(MODEL_STORAGE);
-            let model = if saved_model.trim().is_empty() {
+            let model = if saved_model.trim().is_empty()
+                || saved_model.trim() == "meta/muse-spark-1.3-contributor"
+            {
                 MUSE_SPARK_CONTRIBUTOR_ID.to_string()
             } else {
                 saved_model
@@ -254,7 +256,7 @@ mod app {
 
         fn filter_label(&self) -> &'static str {
             match self.filter {
-                ModelFilter::Recommended => "Free + Muse Spark 1.3 Contributor",
+                ModelFilter::Recommended => "Free + Muse Spark + DeepSeek",
                 ModelFilter::FreeOnly => "Free モデルのみ",
                 ModelFilter::All => "すべてのモデル",
             }
