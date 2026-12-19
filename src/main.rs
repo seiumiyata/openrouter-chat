@@ -1128,6 +1128,43 @@ mod app {
         }
     }
 
+    async fn read_http_error(resp: &Response) -> String {
+        let status = resp.status();
+        let body = if let Ok(p) = resp.text() {
+            JsFuture::from(p)
+                .await
+                .ok()
+                .and_then(|v| v.as_string())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
+            if status == 401 {
+                let rem = json["attemptsRemaining"].as_u64();
+                let hint = json["hint"].as_str();
+                let mut msg = "認証エラー (401): F4 → 2. PROXY TOKEN を確認".to_string();
+                if let Some(h) = hint {
+                    msg = format!("認証エラー (401): ヒント「{h}」");
+                }
+                if let Some(r) = rem {
+                    msg.push_str(&format!(" (残り{r}回)"));
+                }
+                return msg;
+            }
+            if status == 429 {
+                let sec = json["retryAfterSeconds"].as_u64().unwrap_or(900);
+                return format!("一時ロック (429): 連続失敗のため停止中 (あと{sec}秒)");
+            }
+        }
+        if body.trim().is_empty() {
+            format!("HTTP {status} エラー")
+        } else {
+            format!("APIエラー ({status}): {body}")
+        }
+    }
+
     async fn fetch_openrouter_models(
         proxy_base: Option<String>,
         proxy_token: Option<String>,
@@ -1168,7 +1205,7 @@ mod app {
         let resp: Response = resp_val.dyn_into().map_err(|e| format!("{e:?}"))?;
 
         if !resp.ok() {
-            return Err(format!("HTTP {} エラー", resp.status()));
+            return Err(read_http_error(&resp).await);
         }
 
         let text_val = JsFuture::from(resp.text().map_err(|e| format!("{e:?}"))?)
@@ -1240,17 +1277,7 @@ mod app {
         let resp: Response = resp_val.dyn_into().map_err(|e| format!("{e:?}"))?;
 
         if !resp.ok() {
-            let status = resp.status();
-            let err_text = if let Ok(p) = resp.text() {
-                JsFuture::from(p)
-                    .await
-                    .ok()
-                    .and_then(|v| v.as_string())
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
-            return Err(format!("APIエラー ({status}): {err_text}"));
+            return Err(read_http_error(&resp).await);
         }
 
         let stream = resp
@@ -1581,7 +1608,7 @@ mod app {
         let resp: Response = resp_val.dyn_into().map_err(|e| format!("{e:?}"))?;
 
         if !resp.ok() {
-            return Err(format!("HTTP {} エラー", resp.status()));
+            return Err(read_http_error(&resp).await);
         }
 
         let text_val = JsFuture::from(resp.text().map_err(|e| format!("{e:?}"))?)

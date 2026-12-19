@@ -1,6 +1,15 @@
 const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
 
+// Brute-force protection settings (per-isolate in-memory guard; pair with Cloudflare WAF/Rate Limiting for global enforcement)
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
+const WINDOW_MS = 15 * 60 * 1000; // Reset failure counter after 15 minutes of inactivity
+const HINT_AFTER_FAILS = 2;
+const FAIL_DELAY_MS = 600;
+
+const failedByIp = new Map();
+
 function getAllowedOrigins(env) {
   return String(env.ALLOWED_ORIGINS || "")
     .split(",")
@@ -23,25 +32,78 @@ function corsHeaders(request, env) {
     "Access-Control-Allow-Headers",
     "Content-Type, Authorization, X-App-Token"
   );
+  headers.set("Access-Control-Expose-Headers", "Retry-After");
   headers.set("Access-Control-Max-Age", "86400");
   return { headers, isAllowed };
 }
 
-function jsonResponse(data, status, baseHeaders) {
+function jsonResponse(data, status, baseHeaders, extraHeaders = {}) {
   const headers = new Headers(baseHeaders);
   headers.set("Content-Type", "application/json; charset=utf-8");
+  for (const [k, v] of Object.entries(extraHeaders)) {
+    headers.set(k, v);
+  }
   return new Response(JSON.stringify(data), { status, headers });
 }
 
-function verifyAppToken(request, env) {
-  const expected = (env.APP_ACCESS_TOKEN || "").trim();
-  if (!expected) {
-    return true;
+function getClientIp(request) {
+  return (
+    request.headers.get("CF-Connecting-IP") ||
+    (request.headers.get("X-Forwarded-For") || "").split(",")[0].trim() ||
+    "unknown"
+  );
+}
+
+function timingSafeEqualStr(a, b) {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] || 0) ^ (bb[i] || 0);
   }
-  const provided =
+  return diff === 0;
+}
+
+function getIpState(ip, now) {
+  const entry = failedByIp.get(ip);
+  if (!entry) return null;
+  if (entry.lockUntil && now >= entry.lockUntil) {
+    failedByIp.delete(ip);
+    return null;
+  }
+  if (!entry.lockUntil && now - entry.lastFail > WINDOW_MS) {
+    failedByIp.delete(ip);
+    return null;
+  }
+  return entry;
+}
+
+function recordFailure(ip, now) {
+  const current = getIpState(ip, now) || { count: 0, lastFail: now, lockUntil: 0 };
+  current.count += 1;
+  current.lastFail = now;
+  if (current.count >= MAX_FAILED_ATTEMPTS) {
+    current.lockUntil = now + LOCKOUT_MS;
+  }
+  failedByIp.set(ip, current);
+  return current;
+}
+
+function clearFailures(ip) {
+  failedByIp.delete(ip);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function extractAppToken(request) {
+  const raw =
     request.headers.get("X-App-Token") ||
     (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-  return provided.trim() === expected;
+  return raw.trim();
 }
 
 export default {
@@ -69,8 +131,54 @@ export default {
       );
     }
 
-    if (!verifyAppToken(request, env)) {
-      return jsonResponse({ error: "Unauthorized" }, 401, cors);
+    const expected = (env.APP_ACCESS_TOKEN || "").trim();
+    if (expected) {
+      const now = Date.now();
+      const ip = getClientIp(request);
+      const state = getIpState(ip, now);
+
+      if (state && state.lockUntil && now < state.lockUntil) {
+        const retryAfterSec = Math.ceil((state.lockUntil - now) / 1000);
+        return jsonResponse(
+          {
+            error: "Too many failed attempts. Temporarily locked.",
+            retryAfterSeconds: retryAfterSec,
+          },
+          429,
+          cors,
+          { "Retry-After": String(retryAfterSec) }
+        );
+      }
+
+      const provided = extractAppToken(request);
+      if (!provided || !timingSafeEqualStr(provided, expected)) {
+        const updated = recordFailure(ip, now);
+        await sleep(FAIL_DELAY_MS);
+
+        if (updated.lockUntil && now < updated.lockUntil) {
+          const retryAfterSec = Math.ceil((updated.lockUntil - now) / 1000);
+          return jsonResponse(
+            {
+              error: "Too many failed attempts. Temporarily locked.",
+              retryAfterSeconds: retryAfterSec,
+            },
+            429,
+            cors,
+            { "Retry-After": String(retryAfterSec) }
+          );
+        }
+
+        const payload = {
+          error: "Unauthorized",
+          attemptsRemaining: Math.max(0, MAX_FAILED_ATTEMPTS - updated.count),
+        };
+        if (updated.count >= HINT_AFTER_FAILS) {
+          payload.hint = "いつもの";
+        }
+        return jsonResponse(payload, 401, cors);
+      }
+
+      clearFailures(ip);
     }
 
     const apiKey = (env.OPENROUTER_API_KEY || "").trim();
