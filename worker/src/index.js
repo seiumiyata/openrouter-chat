@@ -181,6 +181,11 @@ export default {
       clearFailures(ip);
     }
 
+    // Lightweight login verification endpoint (does not call OpenRouter)
+    if (url.pathname === "/api/auth" && (request.method === "GET" || request.method === "POST")) {
+      return jsonResponse({ ok: true }, 200, cors);
+    }
+
     const apiKey = (env.OPENROUTER_API_KEY || "").trim();
     if (!apiKey) {
       return jsonResponse(

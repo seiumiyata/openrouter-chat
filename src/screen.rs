@@ -54,6 +54,7 @@ impl Color {
 /// To add a new mini-game or tool, add a variant here and handle it in `main.rs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenId {
+    Login,
     Menu,
     Chat,
     Bbs,

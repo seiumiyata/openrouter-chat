@@ -129,6 +129,12 @@ mod app {
         bbs_scroll: usize,
         bbs_input_mode: BbsInputMode,
         bbs_ai_generating: bool,
+        // Login gate state
+        authenticated: bool,
+        login_busy: bool,
+        login_fails: u32,
+        login_msg: String,
+        login_color: Color,
         // Status line
         status_msg: String,
         status_color: Color,
@@ -166,8 +172,21 @@ mod app {
                 .unwrap_or_default();
             let bbs = BbsStore::from_json_or_seeded(&load_setting(BBS_STORAGE_KEY));
 
-            let ready = !proxy_url.trim().is_empty() || !api_key.trim().is_empty();
-            let (status_msg, status_color) = if !ready {
+            let needs_login = !proxy_url.trim().is_empty();
+            let initial_screen = if needs_login {
+                ScreenId::Login
+            } else {
+                ScreenId::Menu
+            };
+            let (login_msg, login_color) = if !proxy_token.trim().is_empty() {
+                ("保存済みパスコードで認証確認中...".to_string(), Color::Yellow)
+            } else {
+                ("パスコードを入力して ENTER を押してください。".to_string(), Color::Cyan)
+            };
+
+            let (status_msg, status_color) = if needs_login {
+                ("LOGIN | パスコード認証が必要です".to_string(), Color::Yellow)
+            } else if api_key.trim().is_empty() {
                 (
                     "READY | Proxy URL または APIキーを [4] SETUP で設定してください".to_string(),
                     Color::Yellow,
@@ -180,7 +199,7 @@ mod app {
             };
 
             Self {
-                screen: ScreenId::Menu,
+                screen: initial_screen,
                 menu_idx: 0,
                 proxy_url,
                 proxy_token,
@@ -207,6 +226,11 @@ mod app {
                 bbs_scroll: 0,
                 bbs_input_mode: BbsInputMode::None,
                 bbs_ai_generating: false,
+                authenticated: !needs_login,
+                login_busy: false,
+                login_fails: 0,
+                login_msg,
+                login_color,
                 status_msg,
                 status_color,
             }
@@ -377,6 +401,7 @@ mod app {
     fn render_header(buf: &mut TextBuffer, state: &AppState) {
         buf.fill_row(0, ' ', Color::White, Color::DarkBlue);
         let screen_name = match state.screen {
+            ScreenId::Login => "AUTH",
             ScreenId::Menu => "MENU",
             ScreenId::Chat => "CHAT",
             ScreenId::Bbs => "BBS ",
@@ -412,6 +437,69 @@ mod app {
         buf.fill_row(23, ' ', state.status_color, Color::Black);
         let msg = truncate_cols(&state.status_msg, 79);
         buf.put_str(23, 1, &msg, state.status_color, Color::Black);
+    }
+
+    fn render_login(buf: &mut TextBuffer, state: &AppState) {
+        let banner = [
+            r"  ___  ___ ___ _  _ ___  ___  _   _ _____ ___ ___     ___  ___  ",
+            r" / _ \| _ \ __| \| | _ \/ _ \| | | |_   _| __| _ \___/ _ \( _ ) ",
+            r"| (_) |  _/ _|| .` |   / (_) | |_| | | | | _||   /___| (_) / _ \",
+            r" \___/|_| |___|_|\_|_|_\\___/ \___/  |_| |___|_|_\    \___/\___/",
+        ];
+        for (i, line) in banner.iter().enumerate() {
+            buf.put_center(2 + i, line, Color::Cyan, Color::Black);
+        }
+        buf.put_center(
+            7,
+            "=== PC-98 NET ACCESS GATE ===",
+            Color::Yellow,
+            Color::Black,
+        );
+
+        buf.draw_box(
+            10,
+            10,
+            7,
+            60,
+            Some("AUTHENTICATION"),
+            Color::Blue,
+            Color::Cyan,
+            Color::Black,
+        );
+        buf.put_field(
+            12,
+            13,
+            54,
+            "ホスト接続のためパスコード認証が必要です。",
+            Color::White,
+            Color::Black,
+        );
+        let status = ellipsis_cols(&state.login_msg, 54);
+        buf.put_field(14, 13, 54, &status, state.login_color, Color::Black);
+
+        buf.put_center(
+            18,
+            "5回連続で間違えると15分間ロックされます",
+            Color::DimWhite,
+            Color::Black,
+        );
+
+        let box_color = if state.login_busy {
+            Color::Yellow
+        } else {
+            Color::Cyan
+        };
+        buf.draw_box(
+            20,
+            0,
+            3,
+            80,
+            Some("PASSWORD (入力して ENTER)"),
+            box_color,
+            Color::White,
+            Color::Black,
+        );
+        buf.put_str(21, 2, ">", Color::Yellow, Color::Black);
     }
 
     fn render_menu(buf: &mut TextBuffer, state: &AppState) {
@@ -1014,13 +1102,18 @@ mod app {
 
     fn sync_input_overlay(state: &AppState) {
         let input: HtmlInputElement = get_el("term-input");
-        let show = matches!(state.screen, ScreenId::Chat)
+        let show = matches!(state.screen, ScreenId::Login | ScreenId::Chat)
             || (state.screen == ScreenId::Settings && state.edit_target != EditTarget::None)
             || (state.screen == ScreenId::Bbs && state.bbs_input_mode != BbsInputMode::None);
 
         if show {
             let _ = input.class_list().remove_1("hidden");
             match state.screen {
+                ScreenId::Login => {
+                    input.set_type("password");
+                    input.set_placeholder("パスコードを入力して Enter...");
+                    input.set_disabled(state.login_busy);
+                }
                 ScreenId::Chat => {
                     input.set_type("text");
                     input.set_placeholder("メッセージを入力して Enter...");
@@ -1094,6 +1187,7 @@ mod app {
         render_header(&mut buf, state);
 
         match state.screen {
+            ScreenId::Login => render_login(&mut buf, state),
             ScreenId::Menu => render_menu(&mut buf, state),
             ScreenId::Chat => render_chat(&mut buf, state),
             ScreenId::Bbs => render_bbs(&mut buf, state),
@@ -1355,14 +1449,122 @@ mod app {
         Ok(full_reply)
     }
 
+    async fn verify_proxy_auth(proxy_base: String, token: String) -> Result<(), String> {
+        let headers = Headers::new().map_err(|e| format!("{e:?}"))?;
+        if !token.trim().is_empty() {
+            headers
+                .set("X-App-Token", token.trim())
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let opts = RequestInit::new();
+        opts.set_method("GET");
+        opts.set_mode(RequestMode::Cors);
+        opts.set_headers(&headers);
+
+        let url = format!("{proxy_base}/api/auth");
+        let request = Request::new_with_str_and_init(&url, &opts)
+            .map_err(|e| format!("{e:?}"))?;
+        let resp_val = JsFuture::from(window().fetch_with_request(&request))
+            .await
+            .map_err(|e| format!("ネットワークエラー: {e:?}"))?;
+        let resp: Response = resp_val.dyn_into().map_err(|e| format!("{e:?}"))?;
+
+        if !resp.ok() {
+            return Err(read_http_error(&resp).await);
+        }
+        Ok(())
+    }
+
+    fn trigger_login(state: &Rc<RefCell<AppState>>, token_override: Option<String>) {
+        let (proxy_base, token) = {
+            let mut st = state.borrow_mut();
+            if st.login_busy {
+                return;
+            }
+            let raw = match token_override {
+                Some(t) => t,
+                None => {
+                    let input: HtmlInputElement = get_el("term-input");
+                    input.value()
+                }
+            };
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                st.login_msg = "パスコードを入力してください。".to_string();
+                st.login_color = Color::Yellow;
+                st.set_status("LOGIN | パスコードを入力して ENTER", Color::Yellow);
+                render(&st);
+                return;
+            }
+            st.login_busy = true;
+            st.login_msg = "認証確認中...".to_string();
+            st.login_color = Color::Yellow;
+            st.set_status("LOGIN | ホスト認証確認中...", Color::Yellow);
+            render(&st);
+            (st.normalized_proxy_base(), trimmed)
+        };
+
+        let state_done = Rc::clone(state);
+        spawn_local(async move {
+            let res = verify_proxy_auth(proxy_base, token.clone()).await;
+            let input: HtmlInputElement = get_el("term-input");
+            match res {
+                Ok(()) => {
+                    {
+                        let mut st = state_done.borrow_mut();
+                        st.login_busy = false;
+                        st.login_fails = 0;
+                        st.authenticated = true;
+                        st.proxy_token = token.clone();
+                        save_setting(PROXY_TOKEN_STORAGE, &token);
+                        st.screen = ScreenId::Menu;
+                        st.set_status("LOGIN OK | ↑↓/1-5/ENTER でメニュー選択", Color::Green);
+                        render(&st);
+                    }
+                    input.set_value("");
+                    blur_input();
+                }
+                Err(mut err) => {
+                    let mut st = state_done.borrow_mut();
+                    st.login_busy = false;
+                    st.authenticated = false;
+                    if err.contains("(401)") {
+                        st.login_fails = st.login_fails.saturating_add(1);
+                        if st.login_fails >= 2 && !err.contains("いつもの") {
+                            err = format!("認証エラー (401): ヒント「いつもの」");
+                        }
+                    }
+                    st.login_msg = err.clone();
+                    st.login_color = if err.contains("ヒント") {
+                        Color::Yellow
+                    } else {
+                        Color::Red
+                    };
+                    st.set_status(err, Color::Red);
+                    render(&st);
+                    input.set_value("");
+                    let _ = input.focus();
+                }
+            }
+        });
+    }
+
     fn navigate_to(state: &Rc<RefCell<AppState>>, target: ScreenId) {
         {
             let mut st = state.borrow_mut();
+            if !st.authenticated && target != ScreenId::Login {
+                st.set_status("LOGIN | 先にパスコード認証を完了してください", Color::Yellow);
+                render(&st);
+                return;
+            }
             st.screen = target;
             st.edit_target = EditTarget::None;
             st.in_model_list = false;
             st.bbs_input_mode = BbsInputMode::None;
             match target {
+                ScreenId::Login => {
+                    st.set_status("LOGIN | パスコードを入力して ENTER", Color::Yellow);
+                }
                 ScreenId::Menu => {
                     st.set_status("MENU | ↑↓/1-5/ENTER で選択", Color::Green);
                 }
@@ -1898,6 +2100,22 @@ mod app {
         }
         let key = ev.key();
 
+        let (authenticated, screen, edit_target, in_model_list) = {
+            let st = state.borrow();
+            (st.authenticated, st.screen, st.edit_target, st.in_model_list)
+        };
+
+        // Block all navigation while unauthenticated on Login screen
+        if !authenticated || screen == ScreenId::Login {
+            if key == "Enter" {
+                ev.prevent_default();
+                trigger_login(state, None);
+            } else if matches!(key.as_str(), "F1" | "F2" | "F3" | "F4" | "F5" | "Escape") {
+                ev.prevent_default();
+            }
+            return;
+        }
+
         // Function keys always navigate across screens
         match key.as_str() {
             "F1" => {
@@ -1927,11 +2145,6 @@ mod app {
             }
             _ => {}
         }
-
-        let (screen, edit_target, in_model_list) = {
-            let st = state.borrow();
-            (st.screen, st.edit_target, st.in_model_list)
-        };
 
         // Settings inline input editor
         if screen == ScreenId::Settings && edit_target != EditTarget::None {
@@ -2407,14 +2620,15 @@ mod app {
             cb.forget();
         }
 
-        // Clicking on the screen frame focuses the input if in Chat or Settings edit mode
+        // Clicking on the screen frame focuses the input when an input overlay is active
         {
             let screen_el: HtmlElement = get_el("term-screen");
             let st = Rc::clone(&state);
             let cb = Closure::<dyn FnMut()>::new(move || {
                 let s = st.borrow();
-                if s.screen == ScreenId::Chat
+                if matches!(s.screen, ScreenId::Login | ScreenId::Chat)
                     || (s.screen == ScreenId::Settings && s.edit_target != EditTarget::None)
+                    || (s.screen == ScreenId::Bbs && s.bbs_input_mode != BbsInputMode::None)
                 {
                     let input: HtmlInputElement = get_el("term-input");
                     let _ = input.focus();
@@ -2424,6 +2638,22 @@ mod app {
                 .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
                 .unwrap();
             cb.forget();
+        }
+
+        // On startup, focus password input or auto-verify saved token
+        let saved_token_opt = {
+            let s = state.borrow();
+            if s.screen == ScreenId::Login && !s.proxy_token.trim().is_empty() {
+                Some(s.proxy_token.trim().to_string())
+            } else {
+                None
+            }
+        };
+        if let Some(tok) = saved_token_opt {
+            trigger_login(&state, Some(tok));
+        } else if state.borrow().screen == ScreenId::Login {
+            let input: HtmlInputElement = get_el("term-input");
+            let _ = input.focus();
         }
     }
 }
