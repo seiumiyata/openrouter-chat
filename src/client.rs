@@ -43,6 +43,8 @@ pub struct ChatRequest<'a> {
 pub struct ModelPricing {
     pub prompt: Option<String>,
     pub completion: Option<String>,
+    #[serde(default)]
+    pub overrides: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -67,6 +69,43 @@ impl ModelInfo {
             return p_zero && c_zero;
         }
         false
+    }
+
+    pub fn has_price_overrides(&self) -> bool {
+        self.pricing
+            .as_ref()
+            .and_then(|p| p.overrides.as_ref())
+            .is_some_and(|ov| !ov.is_empty())
+    }
+
+    /// Compact PC-98 badge showing free / fixed / variable pricing per 1M tokens.
+    pub fn price_badge(&self) -> String {
+        if self.is_free() {
+            return "[FREE]".to_string();
+        }
+        let Some(p) = &self.pricing else {
+            return String::new();
+        };
+        let pin = p
+            .prompt
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|v| v * 1_000_000.0);
+        let pout = p
+            .completion
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|v| v * 1_000_000.0);
+        match (pin, pout) {
+            (Some(i), Some(o)) => {
+                if self.has_price_overrides() {
+                    format!("[変動 ${i:.2}/${o:.2}~]")
+                } else {
+                    format!("[固定 ${i:.2}/${o:.2}]")
+                }
+            }
+            _ => String::new(),
+        }
     }
 
     pub fn is_muse_spark(&self) -> bool {
@@ -220,6 +259,7 @@ mod tests {
                 pricing: Some(ModelPricing {
                     prompt: Some("0.0000025".to_string()),
                     completion: Some("0.00001".to_string()),
+                    overrides: None,
                 }),
             },
             ModelInfo {
@@ -233,6 +273,7 @@ mod tests {
                 pricing: Some(ModelPricing {
                     prompt: Some("0.00000015".to_string()),
                     completion: Some("0.0000006".to_string()),
+                    overrides: Some(vec![serde_json::json!({"utc_start": 100, "utc_end": 400})]),
                 }),
             },
         ];
@@ -245,5 +286,37 @@ mod tests {
         let free = filter_models(&models, ModelFilter::FreeOnly, "");
         assert_eq!(free.len(), 1);
         assert_eq!(free[0].id, "google/gemma-4-31b-it:free");
+    }
+
+    #[test]
+    fn formats_price_badges_for_free_fixed_and_variable() {
+        let free = ModelInfo {
+            id: "z-ai/glm-5.3:free".to_string(),
+            name: None,
+            pricing: None,
+        };
+        assert_eq!(free.price_badge(), "[FREE]");
+
+        let fixed = ModelInfo {
+            id: "deepseek/deepseek-v4-flash-0731".to_string(),
+            name: None,
+            pricing: Some(ModelPricing {
+                prompt: Some("0.00000006".to_string()),
+                completion: Some("0.00000018".to_string()),
+                overrides: None,
+            }),
+        };
+        assert_eq!(fixed.price_badge(), "[固定 $0.06/$0.18]");
+
+        let variable = ModelInfo {
+            id: DEFAULT_MODEL_ID.to_string(),
+            name: None,
+            pricing: Some(ModelPricing {
+                prompt: Some("0.00000015".to_string()),
+                completion: Some("0.0000006".to_string()),
+                overrides: Some(vec![serde_json::json!({"utc_start": 100, "utc_end": 400})]),
+            }),
+        };
+        assert_eq!(variable.price_badge(), "[変動 $0.15/$0.60~]");
     }
 }

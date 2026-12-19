@@ -804,8 +804,12 @@ mod app {
                     (Color::White, Color::Black)
                 };
                 let mark = if active { "*" } else { " " };
-                let tag = if m.is_free() { "[FREE] " } else { "" };
-                let label = format!("{mark} {tag}{} ({})", m.display_name(), m.id);
+                let badge = m.price_badge();
+                let label = if badge.is_empty() {
+                    format!("{mark} {} ({})", m.display_name(), m.id)
+                } else {
+                    format!("{mark} {badge} {} ({})", m.display_name(), m.id)
+                };
                 buf.put_field(row, 4, 72, &label, fg, bg);
             }
         }
