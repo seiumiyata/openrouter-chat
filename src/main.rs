@@ -1,5 +1,6 @@
 mod bbs;
 mod client;
+mod rogue_classic;
 mod screen;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -12,6 +13,7 @@ mod app {
         ChatRequest, FREE_ROUTER_ID, DEFAULT_MODEL_ID, Message, ModelFilter, ModelInfo,
         ModelsResponse, SseEvent, filter_models, parse_sse_line,
     };
+    use crate::rogue_classic::ClassicRogue;
     use crate::screen::{
         Color, ScreenId, TextBuffer, ellipsis_cols, pad_right_cols, truncate_cols, wrap_text,
     };
@@ -41,10 +43,16 @@ mod app {
     const MENU_ITEMS: &[(&str, &str, ScreenId)] = &[
         ("1. AI CHAT", "OpenRouter LLM 対話ターミナル", ScreenId::Chat),
         ("2. BBS", "草の根掲示板 (ローカル保存 / AIレス)", ScreenId::Bbs),
-        ("3. GAMES", "ミニゲーム広場 (Phase 3 予定)", ScreenId::Games),
+        ("3. GAMES", "ローグライク広場 (Ver.1稼働中)", ScreenId::Games),
         ("4. SETUP / MODELS", "Proxy・APIキー・モデル設定", ScreenId::Settings),
         ("5. HELP", "操作ガイド・キーボード一覧", ScreenId::Help),
     ];
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum GameMode {
+        Menu,
+        ClassicRogue,
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum BbsView {
@@ -129,6 +137,10 @@ mod app {
         bbs_scroll: usize,
         bbs_input_mode: BbsInputMode,
         bbs_ai_generating: bool,
+        // Games state
+        game_mode: GameMode,
+        game_menu_idx: usize,
+        classic_rogue: ClassicRogue,
         // Login gate state
         authenticated: bool,
         login_busy: bool,
@@ -228,6 +240,9 @@ mod app {
                 bbs_scroll: 0,
                 bbs_input_mode: BbsInputMode::None,
                 bbs_ai_generating: false,
+                game_mode: GameMode::Menu,
+                game_menu_idx: 0,
+                classic_rogue: ClassicRogue::new(js_sys::Date::now() as u32),
                 authenticated: !needs_login,
                 login_busy: false,
                 login_fails: 0,
@@ -1046,13 +1061,18 @@ mod app {
         }
     }
 
-    fn render_games(buf: &mut TextBuffer) {
+    fn render_games(buf: &mut TextBuffer, state: &AppState) {
+        if state.game_mode == GameMode::ClassicRogue {
+            state.classic_rogue.render(buf);
+            return;
+        }
+
         buf.draw_box(
             1,
             0,
             21,
             80,
-            Some("GAMES - ミニゲーム広場 (PHASE 3 拡張枠)"),
+            Some("GAMES - PC-98 ローグライク広場"),
             Color::Blue,
             Color::Cyan,
             Color::Black,
@@ -1060,32 +1080,49 @@ mod app {
         buf.put_str(
             3,
             4,
-            "80x25テキスト画面のまま遊べるミニゲームを今後追加予定です。",
+            "遊ぶバージョンを選択してください (↑/↓/1-3/ENTER):",
             Color::Yellow,
             Color::Black,
         );
-        buf.put_str(5, 4, "拡張スロット (予定ラインナップ):", Color::White, Color::Black);
-        buf.put_str(7, 6, "[1] ROGUELIKE      ASCIIダンジョン探索 (ターン制)", Color::Green, Color::Black);
-        buf.put_str(8, 6, "[2] QUIZ           AI生成 / 定番クイズ", Color::Green, Color::Black);
-        buf.put_str(9, 6, "[3] BREAKOUT       ブロック崩し (リアルタイム)", Color::Green, Color::Black);
-        buf.put_str(10, 6, "[4] MEMORY         神経衰弱 (キーボード操作)", Color::Green, Color::Black);
 
-        buf.put_str(
-            13,
-            4,
-            "設計メモ: src/screen.rs の ScreenId と 80x25 TextBuffer を使うことで",
-            Color::DimWhite,
-            Color::Black,
-        );
+        let entries = [
+            ("1. CLASSIC ROGUE", "80x25 ASCII 古き良きローグ", "[PLAYABLE]"),
+            ("2. ROGUE-98 NEO", "640x400 PC-98風 × 現代アレンジ", "[NEXT]"),
+            ("3. ACTION-98", "640x400 リアルタイムARPGローグ", "[PLANNED]"),
+        ];
+        for (i, (name, desc, badge)) in entries.iter().enumerate() {
+            let row = 6 + i * 2;
+            let sel = i == state.game_menu_idx;
+            let (fg, bg) = if sel {
+                (Color::Black, Color::Cyan)
+            } else if i == 0 {
+                (Color::Green, Color::Black)
+            } else {
+                (Color::DimWhite, Color::Black)
+            };
+            let marker = if sel { ">" } else { " " };
+            let line = format!(
+                " {marker} {}  {}  {badge}",
+                pad_right_cols(name, 18),
+                pad_right_cols(desc, 34)
+            );
+            buf.put_field(row, 4, 72, &line, fg, bg);
+        }
+
         buf.put_str(
             14,
             4,
-            "1モジュール追加するだけでメニューに組み込める構成になっています。",
+            "CLASSIC ROGUE: @自キャラ #通路 .床 >階段 g/s/o/T敵 !薬 ?巻物 %食料 $金貨",
+            Color::White,
+            Color::Black,
+        );
+        buf.put_str(
+            16,
+            4,
+            "操作: hjkl/矢印移動  >:階段  q:薬  r:巻物  e:食料  R:再挑戦  ESC:戻る",
             Color::DimWhite,
             Color::Black,
         );
-
-        buf.put_str(19, 4, "[ESC] メインメニューに戻る   [F2] AIチャットへ", Color::DimWhite, Color::Black);
     }
 
     fn render_help(buf: &mut TextBuffer) {
@@ -1224,7 +1261,7 @@ mod app {
             ScreenId::Menu => render_menu(&mut buf, state),
             ScreenId::Chat => render_chat(&mut buf, state),
             ScreenId::Bbs => render_bbs(&mut buf, state),
-            ScreenId::Games => render_games(&mut buf),
+            ScreenId::Games => render_games(&mut buf, state),
             ScreenId::Settings => render_settings(&mut buf, state),
             ScreenId::Help => render_help(&mut buf),
         }
@@ -1624,7 +1661,8 @@ mod app {
                     st.set_status("BBS | ↑↓/1-3/ENTER で操作 / F6:AI住人レス / ESC:戻る", Color::Green);
                 }
                 ScreenId::Games => {
-                    st.set_status("GAMES | Phase 3 で実装予定 (ESC で戻る)", Color::Yellow);
+                    st.game_mode = GameMode::Menu;
+                    st.set_status("GAMES | ↑↓/1/ENTER で CLASSIC ROGUE を開始 / ESCで戻る", Color::Green);
                 }
                 ScreenId::Help => {
                     st.set_status("HELP | ESC でメニューに戻る", Color::Green);
@@ -2617,7 +2655,103 @@ mod app {
             return;
         }
 
-        // Games / Help screens
+        // Games screen (Ver.1 CLASSIC ROGUE playable)
+        if screen == ScreenId::Games {
+            let mode = state.borrow().game_mode;
+            match mode {
+                GameMode::Menu => match key.as_str() {
+                    "Escape" => {
+                        ev.prevent_default();
+                        navigate_to(state, ScreenId::Menu);
+                    }
+                    "ArrowUp" | "k" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.game_menu_idx = if st.game_menu_idx == 0 { 2 } else { st.game_menu_idx - 1 };
+                        render(&st);
+                    }
+                    "ArrowDown" | "j" | "Tab" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.game_menu_idx = (st.game_menu_idx + 1) % 3;
+                        render(&st);
+                    }
+                    "1" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.game_menu_idx = 0;
+                        st.game_mode = GameMode::ClassicRogue;
+                        st.set_status("CLASSIC ROGUE | hjkl/矢印:移動  >:階段  q:薬  r:巻物  e:食料", Color::Green);
+                        render(&st);
+                    }
+                    "Enter" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        if st.game_menu_idx == 0 {
+                            st.game_mode = GameMode::ClassicRogue;
+                            st.set_status("CLASSIC ROGUE | hjkl/矢印:移動  >:階段  q:薬  r:巻物  e:食料", Color::Green);
+                        } else if st.game_menu_idx == 1 {
+                            st.set_status("ROGUE-98 NEO (640x400) は次回実装予定です", Color::Yellow);
+                        } else {
+                            st.set_status("ACTION-98 (640x400) は今後実装予定です", Color::Yellow);
+                        }
+                        render(&st);
+                    }
+                    _ => {}
+                },
+                GameMode::ClassicRogue => {
+                    let mut st = state.borrow_mut();
+                    match key.as_str() {
+                        "Escape" => {
+                            ev.prevent_default();
+                            st.game_mode = GameMode::Menu;
+                            st.set_status("GAMES | ↑↓/1/ENTER で選択 / ESCでメニュー", Color::Green);
+                        }
+                        "ArrowUp" | "k" => {
+                            ev.prevent_default();
+                            st.classic_rogue.try_move(0, -1);
+                        }
+                        "ArrowDown" | "j" => {
+                            ev.prevent_default();
+                            st.classic_rogue.try_move(0, 1);
+                        }
+                        "ArrowLeft" | "h" => {
+                            ev.prevent_default();
+                            st.classic_rogue.try_move(-1, 0);
+                        }
+                        "ArrowRight" | "l" => {
+                            ev.prevent_default();
+                            st.classic_rogue.try_move(1, 0);
+                        }
+                        ">" | "." => {
+                            ev.prevent_default();
+                            st.classic_rogue.descend();
+                        }
+                        "q" | "Q" => {
+                            ev.prevent_default();
+                            st.classic_rogue.use_potion();
+                        }
+                        "r" => {
+                            ev.prevent_default();
+                            st.classic_rogue.use_scroll();
+                        }
+                        "e" | "E" => {
+                            ev.prevent_default();
+                            st.classic_rogue.eat_food();
+                        }
+                        "R" => {
+                            ev.prevent_default();
+                            st.classic_rogue.restart(js_sys::Date::now() as u32);
+                        }
+                        _ => return,
+                    }
+                    render(&st);
+                }
+            }
+            return;
+        }
+
+        // Help screen
         if key == "Escape" {
             ev.prevent_default();
             navigate_to(state, ScreenId::Menu);
