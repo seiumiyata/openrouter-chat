@@ -101,9 +101,20 @@ pub struct WizEnemy {
     pub hit_flash: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WizView {
+    Town,
+    Maze,
+    Training,
+    Boltac,
+    Temple,
+    Inn,
+}
+
 #[derive(Debug, Clone)]
 pub struct Wiz98 {
     pub rng: Rng,
+    pub view: WizView,
     pub floor: u32,
     pub best_floor: u32,
     pub tiles: [WizTile; MAP_W * MAP_H],
@@ -115,6 +126,9 @@ pub struct Wiz98 {
     pub exp: u32,
     pub next_exp: u32,
     pub gold: u32,
+    pub potions: u32,
+    pub weapon_tier: u32,
+    pub armor_tier: u32,
     pub battles_won: u32,
     pub enemy: Option<WizEnemy>,
     pub boss_defeated: bool,
@@ -128,6 +142,7 @@ impl Wiz98 {
     pub fn new(seed: u32, best_floor: u32) -> Self {
         let mut g = Self {
             rng: Rng::new(seed),
+            view: WizView::Town,
             floor: 1,
             best_floor: best_floor.max(1),
             tiles: [WizTile::Wall; MAP_W * MAP_H],
@@ -143,7 +158,10 @@ impl Wiz98 {
             ],
             exp: 0,
             next_exp: 45,
-            gold: 50,
+            gold: 120,
+            potions: 1,
+            weapon_tier: 0,
+            armor_tier: 0,
             battles_won: 0,
             enemy: None,
             boss_defeated: false,
@@ -153,7 +171,7 @@ impl Wiz98 {
             logs: Vec::new(),
         };
         g.generate_floor(1);
-        g.log("B1F 迷宮に足を踏み入れた！ B5Fの竜を討て。");
+        g.log("城下町リルガミンへようこそ。1で迷宮、2〜5で各施設へ！");
         g
     }
 
@@ -586,8 +604,289 @@ impl Wiz98 {
         }
     }
 
+    /// Uses a healing potion purchased at Boltac's inside the maze.
+    pub fn use_potion(&mut self) {
+        if self.potions == 0 || self.game_over || self.victory {
+            self.log("回復の秘薬を持っていない！ (ボルタックで購入可)");
+            return;
+        }
+        self.potions -= 1;
+        for m in &mut self.party {
+            if m.hp > 0 {
+                m.hp = m.max_hp;
+                m.mp = (m.mp + m.max_mp / 2).min(m.max_mp);
+            }
+        }
+        self.log(format!("回復の秘薬を使用！ 全員のHPが全回復 (残り{}個)", self.potions));
+        if self.enemy.is_some() {
+            self.enemy_turn();
+        }
+    }
+
+    pub fn enter_town(&mut self) {
+        if self.enemy.is_some() {
+            self.log("戦闘中は町へ戻れない！ (まず 4 で逃走せよ)");
+            return;
+        }
+        self.view = WizView::Town;
+        self.log("城下町リルガミンへ帰還した。");
+    }
+
+    pub fn open_maze(&mut self) {
+        if self.party.iter().all(|m| m.hp <= 0) {
+            self.log("全員倒れている！ 先にカント寺院で蘇生してください。");
+            return;
+        }
+        self.game_over = false;
+        self.view = WizView::Maze;
+        self.log(format!("B{}F の迷宮へ出発！ [T]で町へ帰還", self.floor));
+    }
+
+    pub fn train_member(&mut self, idx: usize) {
+        if idx >= self.party.len() {
+            return;
+        }
+        let cost = 80;
+        if self.gold < cost {
+            self.log(format!("訓練には {cost}G 必要だ！"));
+            return;
+        }
+        self.gold -= cost;
+        let m = &mut self.party[idx];
+        m.max_hp += 10;
+        m.hp = m.max_hp;
+        m.atk += 2;
+        if m.max_mp > 0 {
+            m.max_mp += 5;
+            m.mp = m.max_mp;
+        }
+        let name = m.name;
+        self.log(format!("訓練完了！ {name} の HP+10 / 攻撃+2 (残:{0}G)", self.gold));
+    }
+
+    pub fn buy_boltac(&mut self, slot: usize) {
+        match slot {
+            0 => {
+                // Broadsword
+                if self.gold < 120 { self.log("ゴールドが足りない！ (120G)"); return; }
+                self.gold -= 120;
+                self.weapon_tier = self.weapon_tier.max(1);
+                for m in &mut self.party { m.atk += 4; }
+                self.log("ブロードソードを購入！ 全員の攻撃力+4");
+            }
+            1 => {
+                // Mithril Blade
+                if self.gold < 280 { self.log("ゴールドが足りない！ (280G)"); return; }
+                self.gold -= 280;
+                self.weapon_tier = self.weapon_tier.max(2);
+                for m in &mut self.party { m.atk += 8; }
+                self.log("ミスリルブレードを購入！ 全員の攻撃力+8");
+            }
+            2 => {
+                // Chainmail
+                if self.gold < 140 { self.log("ゴールドが足りない！ (140G)"); return; }
+                self.gold -= 140;
+                self.armor_tier = self.armor_tier.max(1);
+                for m in &mut self.party { m.max_hp += 16; m.hp += 16; }
+                self.log("チェインメイルを購入！ 全員の最大HP+16");
+            }
+            3 => {
+                // Plate Armor
+                if self.gold < 300 { self.log("ゴールドが足りない！ (300G)"); return; }
+                self.gold -= 300;
+                self.armor_tier = self.armor_tier.max(2);
+                for m in &mut self.party { m.max_hp += 30; m.hp += 30; }
+                self.log("プレートアーマーを購入！ 全員の最大HP+30");
+            }
+            4 => {
+                // Potion
+                if self.gold < 60 { self.log("ゴールドが足りない！ (60G)"); return; }
+                self.gold -= 60;
+                self.potions += 1;
+                self.log(format!("回復の秘薬を購入！ (所持: {}個 / 迷宮でPキー使用)", self.potions));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn temple_resurrect(&mut self) {
+        let dead: Vec<usize> = self.party.iter().enumerate().filter(|(_, m)| m.hp <= 0).map(|(i, _)| i).collect();
+        if dead.is_empty() {
+            self.log("カント寺院: 蘇生が必要な者はいない。");
+            return;
+        }
+        let cost = 50 * self.party[dead[0]].lv;
+        if self.gold < cost && self.party[dead[0]].lv > 1 {
+            self.log(format!("お布施が足りない！ ({cost}G 必要)"));
+            return;
+        }
+        if self.gold >= cost {
+            self.gold -= cost;
+        }
+        for i in dead {
+            let m = &mut self.party[i];
+            m.hp = (m.max_hp / 2).max(1);
+        }
+        self.game_over = false;
+        self.log("「おお、聖なる光よ！」 倒れた仲間が蘇生した！");
+    }
+
+    pub fn temple_cure(&mut self) {
+        let cost = 30;
+        if self.gold < cost {
+            self.log("お布施が足りない！ (30G 必要)");
+            return;
+        }
+        self.gold -= cost;
+        for m in &mut self.party {
+            if m.hp > 0 {
+                m.hp = m.max_hp;
+            }
+        }
+        self.log("カント寺院の祈りで、生存者のHPが全回復した！");
+    }
+
+    pub fn stay_inn(&mut self) {
+        let cost = 20;
+        if self.gold < cost {
+            self.log("宿代が足りない！ (20G 必要)");
+            return;
+        }
+        self.gold -= cost;
+        for m in &mut self.party {
+            if m.hp > 0 {
+                m.hp = m.max_hp;
+                m.mp = m.max_mp;
+            }
+        }
+        self.log("ぐっすり休んで HP/MP が全回復した！ 冒険の準備完了。");
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn draw_town_ui(&self, ctx: &web_sys::CanvasRenderingContext2d) {
+        ctx.set_fill_style_str("#040410");
+        ctx.fill_rect(0.0, 0.0, 640.0, 400.0);
+
+        // Outer PC-98 classic border
+        ctx.set_stroke_style_str("#54ffff");
+        ctx.stroke_rect(10.0, 10.0, 620.0, 264.0);
+        ctx.set_fill_style_str("#08081c");
+        ctx.fill_rect(11.0, 11.0, 618.0, 262.0);
+
+        let (title, lines): (&str, Vec<String>) = match self.view {
+            WizView::Town => (
+                "リルガミン城下町 — EDGE OF TOWN",
+                vec![
+                    format!("所持金: {}G   回復薬: {}個   到達階層: B{}F (最深 B{}F)", self.gold, self.potions, self.floor, self.best_floor),
+                    "".into(),
+                    "[1] 迷宮へ出発 (MAZE)         — 3Dダンジョン探索・戦闘".into(),
+                    "[2] 訓練場 (TRAINING)         — 80Gで仲間を鍛錬 (HP/攻撃UP)".into(),
+                    "[3] ボルタック商店 (BOLTAC'S) — 武器・防具・回復の秘薬を購入".into(),
+                    "[4] カント寺院 (TEMPLE)       — 倒れた仲間の蘇生・全回復の祈り".into(),
+                    "[5] 冒険者の宿 (INN)          — 20Gで宿泊 (HP/MP全回復)".into(),
+                ],
+            ),
+            WizView::Training => (
+                "ギルガメッシュの訓練場 — TRAINING GROUNDS",
+                vec![
+                    format!("所持金: {}G   (1回 80G: MaxHP+10 / ATK+2 / MP+5)", self.gold),
+                    "".into(),
+                    format!("[1] {} ({})  LV{}  HP:{}/{}  ATK:{}", self.party[0].name, self.party[0].role, self.party[0].lv, self.party[0].hp, self.party[0].max_hp, self.party[0].atk),
+                    format!("[2] {} ({})  LV{}  HP:{}/{}  ATK:{}", self.party[1].name, self.party[1].role, self.party[1].lv, self.party[1].hp, self.party[1].max_hp, self.party[1].atk),
+                    format!("[3] {} ({})  LV{}  HP:{}/{}  MP:{}/{}", self.party[2].name, self.party[2].role, self.party[2].lv, self.party[2].hp, self.party[2].max_hp, self.party[2].mp, self.party[2].max_mp),
+                    format!("[4] {} ({})  LV{}  HP:{}/{}  MP:{}/{}", self.party[3].name, self.party[3].role, self.party[3].lv, self.party[3].hp, self.party[3].max_hp, self.party[3].mp, self.party[3].max_mp),
+                    "".into(),
+                    "[ESC / 0] 城下町へ戻る".into(),
+                ],
+            ),
+            WizView::Boltac => (
+                "ボルタック商店 — BOLTAC'S TRADING POST",
+                vec![
+                    format!("所持金: {}G   現在の秘薬: {}個   武器Lv:{}  防具Lv:{}", self.gold, self.potions, self.weapon_tier, self.armor_tier),
+                    "".into(),
+                    "[1] ブロードソード    (全員 攻撃+4)   — 120G".into(),
+                    "[2] ミスリルブレード  (全員 攻撃+8)   — 280G".into(),
+                    "[3] チェインメイル    (全員 HP+16)    — 140G".into(),
+                    "[4] プレートアーマー  (全員 HP+30)    — 300G".into(),
+                    "[5] 回復の秘薬        (迷宮でP:全回復)—  60G".into(),
+                    "[ESC / 0] 城下町へ戻る".into(),
+                ],
+            ),
+            WizView::Temple => (
+                "カント寺院 — TEMPLE OF CANT",
+                vec![
+                    format!("所持金: {}G", self.gold),
+                    "「迷いし魂に、聖なる導きを…」".into(),
+                    "".into(),
+                    "[1] 蘇生の祈り (倒れた仲間を復活) — 50G×LV (LV1は金欠でも無料)".into(),
+                    "[2] 癒やしの祈り (生存者のHP全回復) — 30G".into(),
+                    "".into(),
+                    "[ESC / 0] 城下町へ戻る".into(),
+                ],
+            ),
+            WizView::Inn => (
+                "冒険者の宿 — ADVENTURER'S INN",
+                vec![
+                    format!("所持金: {}G", self.gold),
+                    "「旅の疲れを癒やしていきなされ。」".into(),
+                    "".into(),
+                    "[1] 宿泊する (生存者の HP/MP 全回復) — 20G".into(),
+                    "".into(),
+                    "[ESC / 0] 城下町へ戻る".into(),
+                ],
+            ),
+            WizView::Maze => unreachable!(),
+        };
+
+        ctx.set_font("bold 16px monospace");
+        ctx.set_fill_style_str("#ffd84d");
+        let _ = ctx.fill_text(title, 34.0, 44.0);
+        ctx.set_stroke_style_str("#4f6dff");
+        ctx.begin_path();
+        ctx.move_to(28.0, 56.0);
+        ctx.line_to(612.0, 56.0);
+        ctx.stroke();
+
+        ctx.set_font("13px monospace");
+        for (i, line) in lines.iter().enumerate() {
+            let col = if line.starts_with('[') { "#54ff54" } else { "#f0e6d2" };
+            ctx.set_fill_style_str(col);
+            let _ = ctx.fill_text(line, 40.0, 88.0 + i as f64 * 24.0);
+        }
+
+        // Bottom Party + Log Panel (shared style)
+        ctx.set_fill_style_str("#080818");
+        ctx.fill_rect(10.0, 282.0, 620.0, 108.0);
+        ctx.set_stroke_style_str("#54ffff");
+        ctx.stroke_rect(10.0, 282.0, 620.0, 108.0);
+        for (i, m) in self.party.iter().enumerate() {
+            let x = 20.0 + i as f64 * 152.0;
+            let col = if m.hp <= 0 { "#ff4d4d" } else { "#54ff54" };
+            ctx.set_font("bold 11px monospace");
+            ctx.set_fill_style_str("#ffff54");
+            let _ = ctx.fill_text(&format!("{} ({}L{})", m.name, m.role, m.lv), x, 298.0);
+            ctx.set_fill_style_str(col);
+            let _ = ctx.fill_text(&format!("HP:{}/{} MP:{}/{}", m.hp, m.max_hp, m.mp, m.max_mp), x, 313.0);
+        }
+        ctx.set_stroke_style_str("#2a3b8c");
+        ctx.begin_path();
+        ctx.move_to(18.0, 320.0);
+        ctx.line_to(622.0, 320.0);
+        ctx.stroke();
+        ctx.set_font("11px monospace");
+        for (i, line) in self.logs.iter().enumerate() {
+            let y = 335.0 + i as f64 * 14.0;
+            ctx.set_fill_style_str(if i + 1 == self.logs.len() { "#ffffff" } else { "#9c9cb0" });
+            let _ = ctx.fill_text(line, 20.0, y);
+        }
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub fn draw(&self, ctx: &web_sys::CanvasRenderingContext2d, sprites: &crate::sprites::SpriteBank) {
+        if self.view != WizView::Maze {
+            self.draw_town_ui(ctx);
+            return;
+        }
         // PC-98 deep dungeon backdrop
         ctx.set_fill_style_str("#04040a");
         ctx.fill_rect(0.0, 0.0, 640.0, 400.0);
@@ -819,7 +1118,7 @@ impl Wiz98 {
         } else if self.enemy.is_some() {
             "[1]攻撃 [2]炎魔法 [3]全体回復 [4]逃走"
         } else {
-            "[↑W]前進 [←→AD]旋回 [↓S]反転 [C]休憩 [>]階段"
+            "[↑W]前進 [←→AD]旋回 [C]休憩 [P]秘薬 [T]町 [>]階段"
         };
         ctx.set_font("bold 11px monospace");
         ctx.set_fill_style_str("#54ffff");
@@ -868,5 +1167,30 @@ mod tests {
             g.cmd_attack();
         }
         assert!(g.enemy.is_none() || g.game_over);
+    }
+
+    #[test]
+    fn town_facilities_work() {
+        let mut g = Wiz98::new(5, 1);
+        g.gold = 500;
+        let atk0 = g.party[0].atk;
+        g.buy_boltac(0);
+        assert_eq!(g.party[0].atk, atk0 + 4);
+        let p0 = g.potions;
+        g.buy_boltac(4);
+        assert_eq!(g.potions, p0 + 1);
+        let hp0 = g.party[1].max_hp;
+        g.train_member(1);
+        assert_eq!(g.party[1].max_hp, hp0 + 10);
+
+        g.party[0].hp = 0;
+        g.temple_resurrect();
+        assert!(g.party[0].hp > 0);
+
+        g.party[0].hp = 5;
+        g.party[3].mp = 0;
+        g.stay_inn();
+        assert_eq!(g.party[0].hp, g.party[0].max_hp);
+        assert_eq!(g.party[3].mp, g.party[3].max_mp);
     }
 }
