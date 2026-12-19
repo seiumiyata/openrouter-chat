@@ -22,6 +22,15 @@
     <div class="terminal-shell" aria-label="PC-98 80x25 Terminal">
       <div id="term-screen" class="term-screen" aria-live="polite"></div>
 
+      <!-- 640x400 PC-98 graphics canvas used by ROGUE-98 NEO & ACTION-98 -->
+      <canvas
+        id="game-canvas"
+        class="game-canvas hidden"
+        width="640"
+        height="400"
+        aria-label="PC-98 640x400 Game Screen"
+      ></canvas>
+
       <!-- Native input overlay aligned precisely to row 21 for Japanese IME support -->
       <input
         id="term-input"

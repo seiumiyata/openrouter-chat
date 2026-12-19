@@ -1,6 +1,8 @@
+mod action_98;
 mod bbs;
 mod client;
 mod rogue_classic;
+mod rogue_neo;
 mod screen;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -8,12 +10,14 @@ fn main() {}
 
 #[cfg(target_arch = "wasm32")]
 mod app {
+    use crate::action_98::Action98;
     use crate::bbs::{BBS_STORAGE_KEY, BOARDS, BbsStore};
     use crate::client::{
         ChatRequest, FREE_ROUTER_ID, DEFAULT_MODEL_ID, Message, ModelFilter, ModelInfo,
         ModelsResponse, SseEvent, filter_models, parse_sse_line,
     };
     use crate::rogue_classic::ClassicRogue;
+    use crate::rogue_neo::RogueNeo;
     use crate::screen::{
         Color, ScreenId, TextBuffer, ellipsis_cols, pad_right_cols, truncate_cols, wrap_text,
     };
@@ -24,9 +28,10 @@ mod app {
     use wasm_bindgen::prelude::*;
     use wasm_bindgen_futures::{JsFuture, spawn_local};
     use web_sys::{
-        Document, Element, Headers, HtmlButtonElement, HtmlElement, HtmlInputElement,
-        KeyboardEvent, ReadableStreamDefaultReader, Request, RequestInit, RequestMode, Response,
-        Storage, TextDecoder, Window,
+        CanvasRenderingContext2d, Document, Element, Headers, HtmlButtonElement,
+        HtmlCanvasElement, HtmlElement, HtmlInputElement, KeyboardEvent,
+        ReadableStreamDefaultReader, Request, RequestInit, RequestMode, Response, Storage,
+        TextDecoder, Window,
     };
 
     const OPENROUTER_CHAT_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
@@ -39,11 +44,13 @@ mod app {
     const SYSTEM_STORAGE: &str = "openrouter_system_prompt";
     const HISTORY_STORAGE: &str = "openrouter_chat_history";
     const MODELS_CACHE_STORAGE: &str = "openrouter_models_cache";
+    const ROGUE_NEO_BEST_STORAGE: &str = "rogue_neo_best_floor";
+    const ACTION_98_BEST_STORAGE: &str = "action_98_best_wave";
 
     const MENU_ITEMS: &[(&str, &str, ScreenId)] = &[
         ("1. AI CHAT", "OpenRouter LLM 対話ターミナル", ScreenId::Chat),
         ("2. BBS", "草の根掲示板 (ローカル保存 / AIレス)", ScreenId::Bbs),
-        ("3. GAMES", "ローグライク広場 (Ver.1稼働中)", ScreenId::Games),
+        ("3. GAMES", "ローグライク広場 (全3作プレイ可)", ScreenId::Games),
         ("4. SETUP / MODELS", "Proxy・APIキー・モデル設定", ScreenId::Settings),
         ("5. HELP", "操作ガイド・キーボード一覧", ScreenId::Help),
     ];
@@ -52,6 +59,8 @@ mod app {
     enum GameMode {
         Menu,
         ClassicRogue,
+        RogueNeo,
+        Action98,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +150,8 @@ mod app {
         game_mode: GameMode,
         game_menu_idx: usize,
         classic_rogue: ClassicRogue,
+        rogue_neo: RogueNeo,
+        action_98: Action98,
         // Login gate state
         authenticated: bool,
         login_busy: bool,
@@ -243,6 +254,14 @@ mod app {
                 game_mode: GameMode::Menu,
                 game_menu_idx: 0,
                 classic_rogue: ClassicRogue::new(js_sys::Date::now() as u32),
+                rogue_neo: RogueNeo::new(
+                    (js_sys::Date::now() as u32) ^ 0x5A5A_1234,
+                    load_setting(ROGUE_NEO_BEST_STORAGE).parse().unwrap_or(1),
+                ),
+                action_98: Action98::new(
+                    (js_sys::Date::now() as u32) ^ 0xCAFE_9801,
+                    load_setting(ACTION_98_BEST_STORAGE).parse().unwrap_or(1),
+                ),
                 authenticated: !needs_login,
                 login_busy: false,
                 login_fails: 0,
@@ -1087,18 +1106,16 @@ mod app {
 
         let entries = [
             ("1. CLASSIC ROGUE", "80x25 ASCII 古き良きローグ", "[PLAYABLE]"),
-            ("2. ROGUE-98 NEO", "640x400 PC-98風 × 現代アレンジ", "[NEXT]"),
-            ("3. ACTION-98", "640x400 リアルタイムARPGローグ", "[PLANNED]"),
+            ("2. ROGUE-98 NEO", "640x400 PC-98風 × 現代アレンジ", "[PLAYABLE]"),
+            ("3. ACTION-98", "640x400 リアルタイムARPGローグ", "[PLAYABLE]"),
         ];
         for (i, (name, desc, badge)) in entries.iter().enumerate() {
             let row = 6 + i * 2;
             let sel = i == state.game_menu_idx;
             let (fg, bg) = if sel {
                 (Color::Black, Color::Cyan)
-            } else if i == 0 {
-                (Color::Green, Color::Black)
             } else {
-                (Color::DimWhite, Color::Black)
+                (Color::Green, Color::Black)
             };
             let marker = if sel { ">" } else { " " };
             let line = format!(
@@ -1112,14 +1129,14 @@ mod app {
         buf.put_str(
             14,
             4,
-            "CLASSIC ROGUE: @自キャラ #通路 .床 >階段 g/s/o/T敵 !薬 ?巻物 %食料 $金貨",
+            "Ver.1 CLASSIC: hjkl/矢印 >階段 q薬 r巻物 e食料  |  Ver.2 NEO: 1/2/3スキル",
             Color::White,
             Color::Black,
         );
         buf.put_str(
             16,
             4,
-            "操作: hjkl/矢印移動  >:階段  q:薬  r:巻物  e:食料  R:再挑戦  ESC:戻る",
+            "Ver.3 ACTION : WASD/矢印移動  Space/Z:斬撃  Shift/X:回避  C:魔法",
             Color::DimWhite,
             Color::Black,
         );
@@ -1252,6 +1269,26 @@ mod app {
         let _ = input.blur();
     }
 
+    fn draw_canvas(state: &AppState) {
+        let canvas: HtmlCanvasElement = get_el("game-canvas");
+        let show = state.screen == ScreenId::Games
+            && matches!(state.game_mode, GameMode::RogueNeo | GameMode::Action98);
+        if !show {
+            let _ = canvas.class_list().add_1("hidden");
+            return;
+        }
+        let _ = canvas.class_list().remove_1("hidden");
+        if let Ok(Some(ctx_obj)) = canvas.get_context("2d")
+            && let Ok(ctx) = ctx_obj.dyn_into::<CanvasRenderingContext2d>()
+        {
+            match state.game_mode {
+                GameMode::RogueNeo => state.rogue_neo.draw(&ctx),
+                GameMode::Action98 => state.action_98.draw(&ctx),
+                _ => {}
+            }
+        }
+    }
+
     fn render(state: &AppState) {
         let mut buf = TextBuffer::new(Color::Black);
         render_header(&mut buf, state);
@@ -1271,6 +1308,7 @@ mod app {
         let screen_el: Element = get_el("term-screen");
         screen_el.set_inner_html(&buf.render_html());
         sync_input_overlay(state);
+        draw_canvas(state);
 
         // Highlight active function key button
         let ids = [
@@ -2655,7 +2693,7 @@ mod app {
             return;
         }
 
-        // Games screen (Ver.1 CLASSIC ROGUE playable)
+        // Games screen (Ver.1 CLASSIC ROGUE, Ver.2 ROGUE-98 NEO, Ver.3 ACTION-98)
         if screen == ScreenId::Games {
             let mode = state.borrow().game_mode;
             match mode {
@@ -2684,16 +2722,38 @@ mod app {
                         st.set_status("CLASSIC ROGUE | hjkl/矢印:移動  >:階段  q:薬  r:巻物  e:食料", Color::Green);
                         render(&st);
                     }
+                    "2" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.game_menu_idx = 1;
+                        st.game_mode = GameMode::RogueNeo;
+                        st.set_status("ROGUE-98 NEO | 矢印/hjkl:移動  1/2/3:スキル  q:薬  >:階段", Color::Green);
+                        render(&st);
+                    }
+                    "3" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.game_menu_idx = 2;
+                        st.game_mode = GameMode::Action98;
+                        st.set_status("ACTION-98 | WASD/矢印:移動  Space/Z:斬撃  Shift/X:回避  C:魔法", Color::Green);
+                        render(&st);
+                    }
                     "Enter" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        if st.game_menu_idx == 0 {
-                            st.game_mode = GameMode::ClassicRogue;
-                            st.set_status("CLASSIC ROGUE | hjkl/矢印:移動  >:階段  q:薬  r:巻物  e:食料", Color::Green);
-                        } else if st.game_menu_idx == 1 {
-                            st.set_status("ROGUE-98 NEO (640x400) は次回実装予定です", Color::Yellow);
-                        } else {
-                            st.set_status("ACTION-98 (640x400) は今後実装予定です", Color::Yellow);
+                        match st.game_menu_idx {
+                            0 => {
+                                st.game_mode = GameMode::ClassicRogue;
+                                st.set_status("CLASSIC ROGUE | hjkl/矢印:移動  >:階段  q:薬  r:巻物  e:食料", Color::Green);
+                            }
+                            1 => {
+                                st.game_mode = GameMode::RogueNeo;
+                                st.set_status("ROGUE-98 NEO | 矢印/hjkl:移動  1/2/3:スキル  q:薬  >:階段", Color::Green);
+                            }
+                            _ => {
+                                st.game_mode = GameMode::Action98;
+                                st.set_status("ACTION-98 | WASD/矢印:移動  Space/Z:斬撃  Shift/X:回避  C:魔法", Color::Green);
+                            }
                         }
                         render(&st);
                     }
@@ -2705,7 +2765,7 @@ mod app {
                         "Escape" => {
                             ev.prevent_default();
                             st.game_mode = GameMode::Menu;
-                            st.set_status("GAMES | ↑↓/1/ENTER で選択 / ESCでメニュー", Color::Green);
+                            st.set_status("GAMES | ↑↓/1-3/ENTER で選択 / ESCでメニュー", Color::Green);
                         }
                         "ArrowUp" | "k" => {
                             ev.prevent_default();
@@ -2747,6 +2807,101 @@ mod app {
                     }
                     render(&st);
                 }
+                GameMode::RogueNeo => {
+                    let mut st = state.borrow_mut();
+                    match key.as_str() {
+                        "Escape" => {
+                            ev.prevent_default();
+                            st.game_mode = GameMode::Menu;
+                            st.set_status("GAMES | ↑↓/1-3/ENTER で選択 / ESCでメニュー", Color::Green);
+                        }
+                        "ArrowUp" | "k" | "w" | "W" => {
+                            ev.prevent_default();
+                            st.rogue_neo.try_move(0, -1);
+                        }
+                        "ArrowDown" | "j" | "s" | "S" => {
+                            ev.prevent_default();
+                            st.rogue_neo.try_move(0, 1);
+                        }
+                        "ArrowLeft" | "h" | "a" | "A" => {
+                            ev.prevent_default();
+                            st.rogue_neo.try_move(-1, 0);
+                        }
+                        "ArrowRight" | "l" | "d" | "D" => {
+                            ev.prevent_default();
+                            st.rogue_neo.try_move(1, 0);
+                        }
+                        "1" => {
+                            ev.prevent_default();
+                            if st.rogue_neo.pending_perks.is_some() {
+                                st.rogue_neo.choose_perk(0);
+                            } else {
+                                st.rogue_neo.skill_spin();
+                            }
+                        }
+                        "2" => {
+                            ev.prevent_default();
+                            if st.rogue_neo.pending_perks.is_some() {
+                                st.rogue_neo.choose_perk(1);
+                            } else {
+                                st.rogue_neo.skill_frost();
+                            }
+                        }
+                        "3" => {
+                            ev.prevent_default();
+                            if st.rogue_neo.pending_perks.is_some() {
+                                st.rogue_neo.choose_perk(2);
+                            } else {
+                                st.rogue_neo.skill_blink();
+                            }
+                        }
+                        "q" | "Q" => {
+                            ev.prevent_default();
+                            st.rogue_neo.use_potion();
+                        }
+                        ">" | "." | "Enter" => {
+                            ev.prevent_default();
+                            st.rogue_neo.descend();
+                        }
+                        "r" | "R" => {
+                            ev.prevent_default();
+                            st.rogue_neo.restart(js_sys::Date::now() as u32);
+                        }
+                        _ => return,
+                    }
+                    save_setting(ROGUE_NEO_BEST_STORAGE, &st.rogue_neo.best_floor.to_string());
+                    render(&st);
+                }
+                GameMode::Action98 => {
+                    let mut st = state.borrow_mut();
+                    match key.as_str() {
+                        "Escape" => {
+                            ev.prevent_default();
+                            st.action_98.input = Default::default();
+                            st.game_mode = GameMode::Menu;
+                            st.set_status("GAMES | ↑↓/1-3/ENTER で選択 / ESCでメニュー", Color::Green);
+                            render(&st);
+                            return;
+                        }
+                        "ArrowUp" | "w" | "W" => { ev.prevent_default(); st.action_98.input.up = true; }
+                        "ArrowDown" | "s" | "S" => { ev.prevent_default(); st.action_98.input.down = true; }
+                        "ArrowLeft" | "a" | "A" => { ev.prevent_default(); st.action_98.input.left = true; }
+                        "ArrowRight" | "d" | "D" => { ev.prevent_default(); st.action_98.input.right = true; }
+                        " " | "z" | "Z" => { ev.prevent_default(); st.action_98.trigger_slash(); }
+                        "Shift" | "x" | "X" => { ev.prevent_default(); st.action_98.trigger_dash(); }
+                        "c" | "C" => { ev.prevent_default(); st.action_98.trigger_fireball(); }
+                        "1" => { ev.prevent_default(); st.action_98.choose_upgrade(0); }
+                        "2" => { ev.prevent_default(); st.action_98.choose_upgrade(1); }
+                        "3" => { ev.prevent_default(); st.action_98.choose_upgrade(2); }
+                        "r" | "R" => {
+                            ev.prevent_default();
+                            st.action_98.restart(js_sys::Date::now() as u32);
+                        }
+                        _ => {}
+                    }
+                    save_setting(ACTION_98_BEST_STORAGE, &st.action_98.best_wave.to_string());
+                    draw_canvas(&st);
+                }
             }
             return;
         }
@@ -2755,6 +2910,20 @@ mod app {
         if key == "Escape" {
             ev.prevent_default();
             navigate_to(state, ScreenId::Menu);
+        }
+    }
+
+    fn handle_global_keyup(state: &Rc<RefCell<AppState>>, ev: &KeyboardEvent) {
+        let mut st = state.borrow_mut();
+        if st.screen != ScreenId::Games || st.game_mode != GameMode::Action98 {
+            return;
+        }
+        match ev.key().as_str() {
+            "ArrowUp" | "w" | "W" => st.action_98.input.up = false,
+            "ArrowDown" | "s" | "S" => st.action_98.input.down = false,
+            "ArrowLeft" | "a" | "A" => st.action_98.input.left = false,
+            "ArrowRight" | "d" | "D" => st.action_98.input.right = false,
+            _ => {}
         }
     }
 
@@ -2791,6 +2960,49 @@ mod app {
                 .add_event_listener_with_callback("keydown", cb.as_ref().unchecked_ref())
                 .unwrap();
             cb.forget();
+        }
+        {
+            let st = Rc::clone(&state);
+            let cb = Closure::<dyn FnMut(KeyboardEvent)>::new(move |ev: KeyboardEvent| {
+                handle_global_keyup(&st, &ev);
+            });
+            window()
+                .add_event_listener_with_callback("keyup", cb.as_ref().unchecked_ref())
+                .unwrap();
+            cb.forget();
+        }
+
+        // Lightweight requestAnimationFrame loop (ticks only while ACTION-98 is active)
+        {
+            let f: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(RefCell::new(None));
+            let g = Rc::clone(&f);
+            let st = Rc::clone(&state);
+            let last_ts = Rc::new(RefCell::new(0.0f64));
+            *g.borrow_mut() = Some(Closure::new(move |ts: f64| {
+                let mut prev = last_ts.borrow_mut();
+                let dt = if *prev == 0.0 { 0.016 } else { ((ts - *prev) / 1000.0).clamp(0.0, 0.05) };
+                *prev = ts;
+                drop(prev);
+
+                {
+                    let mut s = st.borrow_mut();
+                    if s.screen == ScreenId::Games && s.game_mode == GameMode::Action98 {
+                        let prev_best = s.action_98.best_wave;
+                        s.action_98.step(dt);
+                        if s.action_98.best_wave > prev_best {
+                            save_setting(ACTION_98_BEST_STORAGE, &s.action_98.best_wave.to_string());
+                        }
+                        draw_canvas(&s);
+                    }
+                }
+
+                let _ = window().request_animation_frame(
+                    f.borrow().as_ref().unwrap().as_ref().unchecked_ref(),
+                );
+            }));
+            let _ = window().request_animation_frame(
+                g.borrow().as_ref().unwrap().as_ref().unchecked_ref(),
+            );
         }
 
         // Clicking on the screen frame focuses the input when an input overlay is active
