@@ -553,14 +553,16 @@ mod app {
             Color::Yellow,
             Color::Black,
         );
-        let key_info = if state.api_key.trim().is_empty() {
-            "UNSET"
+        let key_info = if state.is_proxy_mode() {
+            "AUTH:PROXY"
+        } else if state.api_key.trim().is_empty() {
+            "KEY:UNSET"
         } else {
-            "READY"
+            "KEY:READY"
         };
         let chat_cnt = state.history.iter().filter(|m| m.role != "system").count();
         let info = format!(
-            "KEY:{key_info}  MODELS:{}  CHAT:{chat_cnt}msgs  MODE:80x25 PWA",
+            "{key_info}  MODELS:{}  CHAT:{chat_cnt}msgs  MODE:80x25 PWA",
             state.all_models.len()
         );
         buf.put_field(20, 12, 56, &info, Color::Green, Color::Black);
@@ -684,7 +686,9 @@ mod app {
             4,
             is_sel(SettingsField::ApiKey),
             "3. API KEY",
-            &if state.is_proxy_mode() {
+            &if state.is_proxy_mode() && state.api_key.trim().is_empty() {
+                "(不要 / Cloudflare Worker側で管理中)".to_string()
+            } else if state.is_proxy_mode() {
                 format!("{} (Proxy優先)", mask_api_key(&state.api_key))
             } else {
                 mask_api_key(&state.api_key)
