@@ -1,4 +1,5 @@
 mod client;
+mod screen;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {}
@@ -7,7 +8,10 @@ fn main() {}
 mod app {
     use crate::client::{
         ChatRequest, FREE_ROUTER_ID, MUSE_SPARK_CONTRIBUTOR_ID, Message, ModelFilter, ModelInfo,
-        ModelsResponse, SseEvent, filter_models, parse_sse_line, render_markdown_safe,
+        ModelsResponse, SseEvent, filter_models, parse_sse_line,
+    };
+    use crate::screen::{
+        Color, ScreenId, TextBuffer, ellipsis_cols, pad_right_cols, truncate_cols, wrap_text,
     };
     use js_sys::{Reflect, Uint8Array};
     use std::cell::RefCell;
@@ -16,22 +20,228 @@ mod app {
     use wasm_bindgen::prelude::*;
     use wasm_bindgen_futures::{JsFuture, spawn_local};
     use web_sys::{
-        Document, Element, Event, Headers, HtmlButtonElement, HtmlElement, HtmlInputElement,
-        HtmlOptionElement, HtmlSelectElement, HtmlTextAreaElement, KeyboardEvent,
-        ReadableStreamDefaultReader, Request, RequestInit, RequestMode, Response, Storage,
-        TextDecoder, Window,
+        Document, Element, Headers, HtmlButtonElement, HtmlElement, HtmlInputElement,
+        KeyboardEvent, ReadableStreamDefaultReader, Request, RequestInit, RequestMode, Response,
+        Storage, TextDecoder, Window,
     };
 
     const OPENROUTER_CHAT_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
     const OPENROUTER_MODELS_URL: &str = "https://openrouter.ai/api/v1/models";
+
     const KEY_STORAGE: &str = "openrouter_api_key";
     const MODEL_STORAGE: &str = "openrouter_model";
     const SYSTEM_STORAGE: &str = "openrouter_system_prompt";
+    const HISTORY_STORAGE: &str = "openrouter_chat_history";
+    const MODELS_CACHE_STORAGE: &str = "openrouter_models_cache";
+
+    const MENU_ITEMS: &[(&str, &str, ScreenId)] = &[
+        ("1. AI CHAT", "OpenRouter LLM 対話ターミナル", ScreenId::Chat),
+        ("2. BBS", "草の根掲示板 (Phase 2 予定)", ScreenId::Bbs),
+        ("3. GAMES", "ミニゲーム広場 (Phase 3 予定)", ScreenId::Games),
+        ("4. SETUP / MODELS", "APIキー・モデル取得・設定", ScreenId::Settings),
+        ("5. HELP", "操作ガイド・キーボード一覧", ScreenId::Help),
+    ];
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum SettingsField {
+        ApiKey,
+        FetchModels,
+        Filter,
+        Search,
+        ModelList,
+        ModelId,
+        SystemPrompt,
+        ClearChat,
+    }
+
+    const SETTINGS_FIELDS: &[SettingsField] = &[
+        SettingsField::ApiKey,
+        SettingsField::FetchModels,
+        SettingsField::Filter,
+        SettingsField::Search,
+        SettingsField::ModelList,
+        SettingsField::ModelId,
+        SettingsField::SystemPrompt,
+        SettingsField::ClearChat,
+    ];
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum EditTarget {
+        None,
+        ApiKey,
+        Search,
+        ModelId,
+        SystemPrompt,
+    }
 
     struct AppState {
-        history: Vec<Message>,
+        screen: ScreenId,
+        menu_idx: usize,
+        // Settings & model state
+        api_key: String,
+        model: String,
+        system_prompt: String,
         all_models: Vec<ModelInfo>,
+        filter: ModelFilter,
+        search_query: String,
+        settings_idx: usize,
+        model_list_idx: usize,
+        model_list_scroll: usize,
+        in_model_list: bool,
+        edit_target: EditTarget,
+        is_fetching_models: bool,
+        // Chat state
+        history: Vec<Message>,
+        chat_scroll: usize, // lines scrolled up from bottom
         is_streaming: bool,
+        // Status line
+        status_msg: String,
+        status_color: Color,
+    }
+
+    impl AppState {
+        fn new() -> Self {
+            let api_key = load_setting(KEY_STORAGE);
+            let saved_model = load_setting(MODEL_STORAGE);
+            let model = if saved_model.trim().is_empty() {
+                MUSE_SPARK_CONTRIBUTOR_ID.to_string()
+            } else {
+                saved_model
+            };
+            let system_prompt = load_setting(SYSTEM_STORAGE);
+
+            let cached_models: Vec<ModelInfo> = serde_json::from_str(&load_setting(MODELS_CACHE_STORAGE))
+                .unwrap_or_default();
+            let all_models = if cached_models.is_empty() {
+                default_models()
+            } else {
+                cached_models
+            };
+
+            let history: Vec<Message> = serde_json::from_str(&load_setting(HISTORY_STORAGE))
+                .unwrap_or_default();
+
+            let (status_msg, status_color) = if api_key.trim().is_empty() {
+                (
+                    "READY | APIキー未設定: [4] または [F4] SETUP で入力してください".to_string(),
+                    Color::Yellow,
+                )
+            } else {
+                (
+                    "READY | ↑↓/1-5/ENTER でメニュー選択 / F1-F5 で直接切替".to_string(),
+                    Color::Green,
+                )
+            };
+
+            Self {
+                screen: ScreenId::Menu,
+                menu_idx: 0,
+                api_key,
+                model,
+                system_prompt,
+                all_models,
+                filter: ModelFilter::Recommended,
+                search_query: String::new(),
+                settings_idx: 0,
+                model_list_idx: 0,
+                model_list_scroll: 0,
+                in_model_list: false,
+                edit_target: EditTarget::None,
+                is_fetching_models: false,
+                history,
+                chat_scroll: 0,
+                is_streaming: false,
+                status_msg,
+                status_color,
+            }
+        }
+
+        fn filtered_models(&self) -> Vec<ModelInfo> {
+            filter_models(&self.all_models, self.filter, &self.search_query)
+        }
+
+        fn filter_label(&self) -> &'static str {
+            match self.filter {
+                ModelFilter::Recommended => "Free + Muse Spark 1.3 Contributor",
+                ModelFilter::FreeOnly => "Free モデルのみ",
+                ModelFilter::All => "すべてのモデル",
+            }
+        }
+
+        fn set_status(&mut self, msg: impl Into<String>, color: Color) {
+            self.status_msg = msg.into();
+            self.status_color = color;
+        }
+
+        fn persist_history(&self) {
+            if let Ok(json) = serde_json::to_string(&self.history) {
+                save_setting(HISTORY_STORAGE, &json);
+            }
+        }
+
+        fn persist_models_cache(&self) {
+            if let Ok(json) = serde_json::to_string(&self.all_models) {
+                save_setting(MODELS_CACHE_STORAGE, &json);
+            }
+        }
+
+        fn cycle_filter(&mut self, forward: bool) {
+            self.filter = match (self.filter, forward) {
+                (ModelFilter::Recommended, true) => ModelFilter::FreeOnly,
+                (ModelFilter::FreeOnly, true) => ModelFilter::All,
+                (ModelFilter::All, true) => ModelFilter::Recommended,
+                (ModelFilter::Recommended, false) => ModelFilter::All,
+                (ModelFilter::FreeOnly, false) => ModelFilter::Recommended,
+                (ModelFilter::All, false) => ModelFilter::FreeOnly,
+            };
+            self.model_list_idx = 0;
+            self.model_list_scroll = 0;
+        }
+
+        fn build_chat_lines(&self, width: usize) -> Vec<(String, Color)> {
+            let mut out = Vec::new();
+            let visible_msgs: Vec<&Message> = self
+                .history
+                .iter()
+                .filter(|m| m.role != "system")
+                .collect();
+
+            if visible_msgs.is_empty() {
+                out.push(("OpenRouter AI チャットへようこそ。".to_string(), Color::Cyan));
+                out.push(("下段のプロンプトにメッセージを入力し、Enter で送信します。".to_string(), Color::DimWhite));
+                out.push((String::new(), Color::White));
+                out.push(("TIPS:".to_string(), Color::Yellow));
+                out.push(("  ・F4 で APIキー設定 / モデル取得・切替ができます".to_string(), Color::DimWhite));
+                out.push(("  ・PgUp / PgDn または ↑ / ↓ で履歴スクロールできます".to_string(), Color::DimWhite));
+                out.push(("  ・ESC でメインメニューに戻ります".to_string(), Color::DimWhite));
+                return out;
+            }
+
+            for (idx, msg) in visible_msgs.iter().enumerate() {
+                let (prefix, p_color, body_color) = match msg.role.as_str() {
+                    "user" => ("YOU> ", Color::Cyan, Color::Cyan),
+                    "assistant" => ("AI>  ", Color::Green, Color::White),
+                    _ => ("SYS> ", Color::Yellow, Color::Yellow),
+                };
+
+                let is_last = idx + 1 == visible_msgs.len();
+                let mut content = msg.content.clone();
+                if is_last && self.is_streaming && msg.role == "assistant" {
+                    content.push('▌');
+                }
+
+                let wrapped = wrap_text(&content, width.saturating_sub(5));
+                for (i, line) in wrapped.iter().enumerate() {
+                    if i == 0 {
+                        out.push((format!("{prefix}{line}"), p_color));
+                    } else {
+                        out.push((format!("     {line}"), body_color));
+                    }
+                }
+                out.push((String::new(), Color::Black));
+            }
+            out
+        }
     }
 
     fn default_models() -> Vec<ModelInfo> {
@@ -81,103 +291,573 @@ mod app {
             .unwrap_or_default()
     }
 
-    fn set_status(text: &str, is_error: bool) {
-        let status: HtmlElement = get_el("status-bar");
-        status.set_text_content(Some(text));
-        if is_error {
-            status.set_class_name("status-bar status-error");
-        } else {
-            status.set_class_name("status-bar");
+    fn is_online() -> bool {
+        window().navigator().on_line()
+    }
+
+    fn mask_api_key(key: &str) -> String {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return "(未設定)".to_string();
         }
-    }
-
-    fn open_settings_modal() {
-        let modal: Element = get_el("settings-modal");
-        let _ = modal.class_list().remove_1("hidden");
-    }
-
-    fn close_settings_modal() {
-        let modal: Element = get_el("settings-modal");
-        let _ = modal.class_list().add_1("hidden");
-    }
-
-    fn populate_select(select: &HtmlSelectElement, models: &[ModelInfo], current_id: &str) {
-        select.set_inner_html("");
-        let doc = document();
-        let mut found_current = false;
-
-        for m in models {
-            let opt: HtmlOptionElement = doc.create_element("option").unwrap().unchecked_into();
-            opt.set_value(&m.id);
-            let label = if m.is_free() && !m.display_name().to_lowercase().contains("free") {
-                format!("{} [FREE] ({})", m.display_name(), m.id)
-            } else {
-                format!("{} ({})", m.display_name(), m.id)
-            };
-            opt.set_text_content(Some(&label));
-            if m.id == current_id {
-                opt.set_selected(true);
-                found_current = true;
-            }
-            let _ = select.append_child(&opt);
+        if trimmed.len() <= 10 {
+            return "*".repeat(trimmed.len());
         }
-
-        if !found_current && !current_id.is_empty() {
-            let opt: HtmlOptionElement = doc.create_element("option").unwrap().unchecked_into();
-            opt.set_value(current_id);
-            opt.set_text_content(Some(current_id));
-            opt.set_selected(true);
-            let _ = select.append_child(&opt);
-        }
+        format!("{}...{}", &trimmed[..6], &trimmed[trimmed.len() - 4..])
     }
 
-    fn refresh_model_lists(all_models: &[ModelInfo]) {
-        let filter_el: HtmlSelectElement = get_el("model-filter-select");
-        let search_el: HtmlInputElement = get_el("model-search-input");
-        let model_input: HtmlInputElement = get_el("model-input");
-        let header_select: HtmlSelectElement = get_el("header-model-select");
-        let settings_select: HtmlSelectElement = get_el("settings-model-select");
-
-        let filter = match filter_el.value().as_str() {
-            "free" => ModelFilter::FreeOnly,
-            "all" => ModelFilter::All,
-            _ => ModelFilter::Recommended,
+    fn render_header(buf: &mut TextBuffer, state: &AppState) {
+        buf.fill_row(0, ' ', Color::White, Color::DarkBlue);
+        let screen_name = match state.screen {
+            ScreenId::Menu => "MENU",
+            ScreenId::Chat => "CHAT",
+            ScreenId::Bbs => "BBS ",
+            ScreenId::Games => "GAME",
+            ScreenId::Settings => "CONF",
+            ScreenId::Help => "HELP",
         };
-        let query = search_el.value();
-        let current_id = model_input.value().trim().to_string();
+        let key_badge = if state.api_key.trim().is_empty() {
+            "KEY:--"
+        } else {
+            "KEY:OK"
+        };
+        let net_badge = if is_online() { "ONLINE" } else { "OFFLIN" };
+        let model_short = ellipsis_cols(&state.model, 32);
 
-        let filtered = filter_models(all_models, filter, &query);
-        populate_select(&header_select, &filtered, &current_id);
-        populate_select(&settings_select, &filtered, &current_id);
+        let left = format!(" PC-98 NET | {screen_name} | {model_short}");
+        let right = format!("{key_badge} [{net_badge}] ");
+        buf.put_str(0, 0, &left, Color::White, Color::DarkBlue);
+        let r_col = 80usize.saturating_sub(right.len());
+        let net_color = if state.api_key.trim().is_empty() {
+            Color::Yellow
+        } else {
+            Color::Cyan
+        };
+        buf.put_str(0, r_col, &right, net_color, Color::DarkBlue);
     }
 
-    fn append_message_bubble(container: &Element, role: &str, text: &str) -> Element {
-        let doc = document();
-        let wrapper = doc.create_element("div").unwrap();
-        wrapper.set_class_name(&format!("msg msg-{role}"));
+    fn render_status_row(buf: &mut TextBuffer, state: &AppState) {
+        buf.fill_row(23, ' ', state.status_color, Color::Black);
+        let msg = truncate_cols(&state.status_msg, 79);
+        buf.put_str(23, 1, &msg, state.status_color, Color::Black);
+    }
 
-        let label = doc.create_element("div").unwrap();
-        label.set_class_name("msg-role");
-        label.set_text_content(Some(match role {
-            "user" => "You",
-            "assistant" => "AI",
-            _ => "System",
-        }));
+    fn render_menu(buf: &mut TextBuffer, state: &AppState) {
+        let banner = [
+            r"  ___  ___ ___ _  _ ___  ___  _   _ _____ ___ ___     ___  ___  ",
+            r" / _ \| _ \ __| \| | _ \/ _ \| | | |_   _| __| _ \___/ _ \( _ ) ",
+            r"| (_) |  _/ _|| .` |   / (_) | |_| | | | | _||   /___| (_) / _ \",
+            r" \___/|_| |___|_|\_|_|_\\___/ \___/  |_| |___|_|_\    \___/\___/",
+        ];
+        for (i, line) in banner.iter().enumerate() {
+            buf.put_center(2 + i, line, Color::Cyan, Color::Black);
+        }
+        buf.put_center(
+            7,
+            "=== PC-98風 80x25 AI TERMINAL & BBS HOST ===",
+            Color::Yellow,
+            Color::Black,
+        );
 
-        let body = doc.create_element("div").unwrap();
-        if role == "assistant" {
-            body.set_class_name("msg-body markdown-body");
-            body.set_inner_html(&render_markdown_safe(text));
-        } else {
-            body.set_class_name("msg-body");
-            body.set_text_content(Some(text));
+        buf.draw_box(
+            9,
+            10,
+            9,
+            60,
+            Some("MAIN MENU"),
+            Color::Blue,
+            Color::Cyan,
+            Color::Black,
+        );
+
+        for (i, (title, desc, _)) in MENU_ITEMS.iter().enumerate() {
+            let row = 11 + i;
+            let selected = i == state.menu_idx;
+            let (fg, bg) = if selected {
+                (Color::Black, Color::Cyan)
+            } else {
+                (Color::White, Color::Black)
+            };
+            let marker = if selected { ">" } else { " " };
+            let line = format!(" {marker} {}  {}", pad_right_cols(title, 18), desc);
+            buf.put_field(row, 12, 56, &line, fg, bg);
         }
 
-        let _ = wrapper.append_child(&label);
-        let _ = wrapper.append_child(&body);
-        let _ = container.append_child(&wrapper);
-        container.set_scroll_top(container.scroll_height());
-        body
+        buf.draw_box(
+            19,
+            10,
+            3,
+            60,
+            Some("SYSTEM INFO"),
+            Color::DimWhite,
+            Color::Yellow,
+            Color::Black,
+        );
+        let key_info = if state.api_key.trim().is_empty() {
+            "UNSET"
+        } else {
+            "READY"
+        };
+        let chat_cnt = state.history.iter().filter(|m| m.role != "system").count();
+        let info = format!(
+            "KEY:{key_info}  MODELS:{}  CHAT:{chat_cnt}msgs  MODE:80x25 PWA",
+            state.all_models.len()
+        );
+        buf.put_field(20, 12, 56, &info, Color::Green, Color::Black);
+    }
+
+    fn render_chat(buf: &mut TextBuffer, state: &AppState) {
+        let lines = state.build_chat_lines(76);
+        let view_h = 17; // rows 2..=18
+        let max_scroll = lines.len().saturating_sub(view_h);
+        let scroll = state.chat_scroll.min(max_scroll);
+        let end = lines.len().saturating_sub(scroll);
+        let start = end.saturating_sub(view_h);
+
+        let title = if state.is_streaming {
+            "AI CHAT [STREAMING...]".to_string()
+        } else if scroll > 0 {
+            format!("AI CHAT [SCROLL -{scroll}]")
+        } else {
+            let cnt = state.history.iter().filter(|m| m.role != "system").count();
+            format!("AI CHAT [{cnt} msgs]")
+        };
+
+        buf.draw_box(
+            1,
+            0,
+            19,
+            80,
+            Some(&title),
+            Color::Blue,
+            Color::Cyan,
+            Color::Black,
+        );
+
+        for (i, (text, color)) in lines[start..end].iter().enumerate() {
+            let row = 2 + i;
+            buf.put_field(row, 2, 76, text, *color, Color::Black);
+        }
+
+        // Input box frame (rows 20..=22); actual <input> overlay sits on row 21
+        let input_border = if state.is_streaming {
+            Color::Yellow
+        } else {
+            Color::Cyan
+        };
+        buf.draw_box(
+            20,
+            0,
+            3,
+            80,
+            Some("PROMPT (ENTER:送信 / PgUp,PgDn:スクロール / F4:モデル)"),
+            input_border,
+            Color::White,
+            Color::Black,
+        );
+        buf.put_str(21, 2, ">", Color::Yellow, Color::Black);
+    }
+
+    fn render_settings(buf: &mut TextBuffer, state: &AppState) {
+        buf.draw_box(
+            1,
+            0,
+            19,
+            80,
+            Some("SETUP / OPENROUTER MODELS"),
+            Color::Blue,
+            Color::Cyan,
+            Color::Black,
+        );
+
+        let filtered = state.filtered_models();
+        let draw_row = |buf: &mut TextBuffer, row: usize, selected: bool, label: &str, value: &str, val_color: Color| {
+            let (l_fg, l_bg) = if selected {
+                (Color::Black, Color::Cyan)
+            } else {
+                (Color::Yellow, Color::Black)
+            };
+            let (v_fg, v_bg) = if selected {
+                (Color::Black, Color::Cyan)
+            } else {
+                (val_color, Color::Black)
+            };
+            let marker = if selected { ">" } else { " " };
+            buf.put_field(row, 2, 21, &format!("{marker} {label}"), l_fg, l_bg);
+            buf.put_field(row, 23, 55, value, v_fg, v_bg);
+        };
+
+        let is_sel = |f: SettingsField| -> bool {
+            !state.in_model_list && SETTINGS_FIELDS[state.settings_idx] == f
+        };
+
+        draw_row(
+            buf,
+            2,
+            is_sel(SettingsField::ApiKey),
+            "1. API KEY",
+            &mask_api_key(&state.api_key),
+            if state.api_key.trim().is_empty() {
+                Color::Red
+            } else {
+                Color::Green
+            },
+        );
+        let fetch_label = if state.is_fetching_models {
+            "取得中... しばらくお待ちください"
+        } else {
+            "[ENTER] OpenRouter API から最新一覧を取得"
+        };
+        draw_row(
+            buf,
+            3,
+            is_sel(SettingsField::FetchModels),
+            "2. FETCH MODELS",
+            fetch_label,
+            Color::Cyan,
+        );
+        draw_row(
+            buf,
+            4,
+            is_sel(SettingsField::Filter),
+            "3. FILTER",
+            &format!("< {} > ({}件)", state.filter_label(), filtered.len()),
+            Color::White,
+        );
+        let search_disp = if state.search_query.is_empty() {
+            "(なし / ENTER で入力)"
+        } else {
+            state.search_query.as_str()
+        };
+        draw_row(
+            buf,
+            5,
+            is_sel(SettingsField::Search),
+            "4. SEARCH",
+            search_disp,
+            Color::White,
+        );
+
+        // Model listbox header
+        let list_title = if state.in_model_list {
+            "5. MODEL LIST [選択中: ↑↓+ENTER / ESCで戻る]"
+        } else {
+            "5. MODEL LIST [ENTERで一覧に入る]"
+        };
+        let list_border = if state.in_model_list {
+            Color::Yellow
+        } else if is_sel(SettingsField::ModelList) {
+            Color::Cyan
+        } else {
+            Color::DimWhite
+        };
+        buf.draw_box(
+            6,
+            2,
+            8,
+            76,
+            Some(list_title),
+            list_border,
+            Color::Cyan,
+            Color::Black,
+        );
+
+        let visible_h = 6; // rows 7..=12
+        if filtered.is_empty() {
+            buf.put_field(7, 4, 72, "(一致するモデルがありません)", Color::DimWhite, Color::Black);
+        } else {
+            let start = state.model_list_scroll.min(filtered.len().saturating_sub(1));
+            for i in 0..visible_h {
+                let idx = start + i;
+                if idx >= filtered.len() {
+                    break;
+                }
+                let m = &filtered[idx];
+                let row = 7 + i;
+                let active = m.id == state.model;
+                let cursor = state.in_model_list && idx == state.model_list_idx;
+                let (fg, bg) = if cursor {
+                    (Color::Black, Color::Yellow)
+                } else if active {
+                    (Color::Green, Color::Black)
+                } else {
+                    (Color::White, Color::Black)
+                };
+                let mark = if active { "*" } else { " " };
+                let tag = if m.is_free() { "[FREE] " } else { "" };
+                let label = format!("{mark} {tag}{} ({})", m.display_name(), m.id);
+                buf.put_field(row, 4, 72, &label, fg, bg);
+            }
+        }
+
+        draw_row(
+            buf,
+            15,
+            is_sel(SettingsField::ModelId),
+            "6. MODEL ID",
+            &state.model,
+            Color::Green,
+        );
+        let sys_disp = if state.system_prompt.trim().is_empty() {
+            "(未設定 / ENTER で入力)"
+        } else {
+            state.system_prompt.as_str()
+        };
+        draw_row(
+            buf,
+            16,
+            is_sel(SettingsField::SystemPrompt),
+            "7. SYSTEM PROMPT",
+            sys_disp,
+            Color::White,
+        );
+        draw_row(
+            buf,
+            17,
+            is_sel(SettingsField::ClearChat),
+            "8. CLEAR HISTORY",
+            "[ENTER] 保存済みチャット履歴を消去",
+            Color::Red,
+        );
+
+        let edit_title = match state.edit_target {
+            EditTarget::None => "INPUT (項目を選び ENTER で編集 / ↑↓で移動)",
+            EditTarget::ApiKey => "API KEY 入力 (ENTERで保存 / ESCでキャンセル)",
+            EditTarget::Search => "検索キーワード入力 (ENTERで適用 / ESCでキャンセル)",
+            EditTarget::ModelId => "MODEL ID 直接入力 (ENTERで保存 / ESCでキャンセル)",
+            EditTarget::SystemPrompt => "SYSTEM PROMPT 入力 (ENTERで保存 / ESCでキャンセル)",
+        };
+        let box_color = if state.edit_target == EditTarget::None {
+            Color::DimWhite
+        } else {
+            Color::Yellow
+        };
+        buf.draw_box(
+            20,
+            0,
+            3,
+            80,
+            Some(edit_title),
+            box_color,
+            Color::White,
+            Color::Black,
+        );
+        buf.put_str(21, 2, ">", Color::Yellow, Color::Black);
+    }
+
+    fn render_bbs(buf: &mut TextBuffer) {
+        buf.draw_box(
+            1,
+            0,
+            21,
+            80,
+            Some("BBS - 草の根掲示板 (PHASE 2 準備中)"),
+            Color::Blue,
+            Color::Cyan,
+            Color::Black,
+        );
+        buf.put_str(
+            3,
+            4,
+            "ローカル完結型・草の根BBSを Phase 2 で実装予定です。",
+            Color::Yellow,
+            Color::Black,
+        );
+        buf.put_str(
+            5,
+            4,
+            "予定しているボード構成:",
+            Color::White,
+            Color::Black,
+        );
+        buf.put_str(7, 6, "[1] 雑談ボード        日常メモ・フリースレッド", Color::Cyan, Color::Black);
+        buf.put_str(8, 6, "[2] AI相談室          AI住人にレスをもらえる質問スレッド", Color::Cyan, Color::Black);
+        buf.put_str(9, 6, "[3] メモ / ログ置き場 自分用の80x25テキスト保管庫", Color::Cyan, Color::Black);
+
+        buf.put_str(12, 4, "予定機能:", Color::White, Color::Black);
+        buf.put_str(14, 6, "・localStorage / IndexedDB によるオフライン保存", Color::Green, Color::Black);
+        buf.put_str(15, 6, "・新規スレッド作成 / レス投稿 / >>1 引用 / 削除", Color::Green, Color::Black);
+        buf.put_str(16, 6, "・F6 キーで AI 住人がスレッドに自動返信", Color::Green, Color::Black);
+
+        buf.put_str(19, 4, "[ESC] メインメニューに戻る   [F2] AIチャットへ", Color::DimWhite, Color::Black);
+    }
+
+    fn render_games(buf: &mut TextBuffer) {
+        buf.draw_box(
+            1,
+            0,
+            21,
+            80,
+            Some("GAMES - ミニゲーム広場 (PHASE 3 拡張枠)"),
+            Color::Blue,
+            Color::Cyan,
+            Color::Black,
+        );
+        buf.put_str(
+            3,
+            4,
+            "80x25テキスト画面のまま遊べるミニゲームを今後追加予定です。",
+            Color::Yellow,
+            Color::Black,
+        );
+        buf.put_str(5, 4, "拡張スロット (予定ラインナップ):", Color::White, Color::Black);
+        buf.put_str(7, 6, "[1] ROGUELIKE      ASCIIダンジョン探索 (ターン制)", Color::Green, Color::Black);
+        buf.put_str(8, 6, "[2] QUIZ           AI生成 / 定番クイズ", Color::Green, Color::Black);
+        buf.put_str(9, 6, "[3] BREAKOUT       ブロック崩し (リアルタイム)", Color::Green, Color::Black);
+        buf.put_str(10, 6, "[4] MEMORY         神経衰弱 (キーボード操作)", Color::Green, Color::Black);
+
+        buf.put_str(
+            13,
+            4,
+            "設計メモ: src/screen.rs の ScreenId と 80x25 TextBuffer を使うことで",
+            Color::DimWhite,
+            Color::Black,
+        );
+        buf.put_str(
+            14,
+            4,
+            "1モジュール追加するだけでメニューに組み込める構成になっています。",
+            Color::DimWhite,
+            Color::Black,
+        );
+
+        buf.put_str(19, 4, "[ESC] メインメニューに戻る   [F2] AIチャットへ", Color::DimWhite, Color::Black);
+    }
+
+    fn render_help(buf: &mut TextBuffer) {
+        buf.draw_box(
+            1,
+            0,
+            21,
+            80,
+            Some("HELP - キーボード操作ガイド"),
+            Color::Blue,
+            Color::Cyan,
+            Color::Black,
+        );
+        let rows: &[(&str, &str, Color)] = &[
+            ("グローバル共通", "", Color::Yellow),
+            ("  F1", "ヘルプ画面を開く", Color::White),
+            ("  F2", "AIチャット画面を開く", Color::White),
+            ("  F3", "草の根BBS画面を開く (Phase 2)", Color::White),
+            ("  F4", "設定・OpenRouterモデル選択を開く", Color::White),
+            ("  F5", "ミニゲーム広場を開く (Phase 3)", Color::White),
+            ("  ESC", "メニューへ戻る / 入力キャンセル", Color::White),
+            ("", "", Color::White),
+            ("メニュー画面", "", Color::Yellow),
+            ("  ↑/↓ または j/k", "項目移動", Color::White),
+            ("  1 〜 5", "各画面へダイレクト移動", Color::White),
+            ("  Enter", "選択中の項目を開く", Color::White),
+            ("", "", Color::White),
+            ("AIチャット画面", "", Color::Yellow),
+            ("  Enter", "メッセージ送信 (日本語IME変換中は誤送信しません)", Color::White),
+            ("  ↑/↓ / PgUp/PgDn", "会話履歴をスクロール", Color::White),
+            ("  F6 / Ctrl+L", "会話履歴をクリア", Color::White),
+            ("", "", Color::White),
+            ("APIキーについて: ブラウザの localStorage のみに保存されます。", "", Color::Green),
+        ];
+        for (i, (k, v, col)) in rows.iter().enumerate() {
+            if v.is_empty() {
+                buf.put_str(2 + i, 3, k, *col, Color::Black);
+            } else {
+                buf.put_field(2 + i, 3, 22, k, Color::Cyan, Color::Black);
+                buf.put_str(2 + i, 25, v, *col, Color::Black);
+            }
+        }
+    }
+
+    fn sync_input_overlay(state: &AppState) {
+        let input: HtmlInputElement = get_el("term-input");
+        let show = matches!(state.screen, ScreenId::Chat)
+            || (state.screen == ScreenId::Settings && state.edit_target != EditTarget::None);
+
+        if show {
+            let _ = input.class_list().remove_1("hidden");
+            match state.screen {
+                ScreenId::Chat => {
+                    input.set_type("text");
+                    input.set_placeholder("メッセージを入力して Enter...");
+                    input.set_disabled(state.is_streaming);
+                }
+                ScreenId::Settings => {
+                    input.set_disabled(false);
+                    match state.edit_target {
+                        EditTarget::ApiKey => {
+                            input.set_type("password");
+                            input.set_placeholder("sk-or-v1-...");
+                        }
+                        EditTarget::Search => {
+                            input.set_type("text");
+                            input.set_placeholder("例: gemma, llama, free...");
+                        }
+                        EditTarget::ModelId => {
+                            input.set_type("text");
+                            input.set_placeholder(MUSE_SPARK_CONTRIBUTOR_ID);
+                        }
+                        EditTarget::SystemPrompt => {
+                            input.set_type("text");
+                            input.set_placeholder("例: 簡潔に日本語で回答してください。");
+                        }
+                        EditTarget::None => {}
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            let _ = input.class_list().add_1("hidden");
+            input.set_disabled(false);
+        }
+    }
+
+    fn focus_input_with_value(value: &str) {
+        let input: HtmlInputElement = get_el("term-input");
+        let _ = input.class_list().remove_1("hidden");
+        input.set_value(value);
+        let _ = input.focus();
+    }
+
+    fn blur_input() {
+        let input: HtmlInputElement = get_el("term-input");
+        let _ = input.blur();
+    }
+
+    fn render(state: &AppState) {
+        let mut buf = TextBuffer::new(Color::Black);
+        render_header(&mut buf, state);
+
+        match state.screen {
+            ScreenId::Menu => render_menu(&mut buf, state),
+            ScreenId::Chat => render_chat(&mut buf, state),
+            ScreenId::Bbs => render_bbs(&mut buf),
+            ScreenId::Games => render_games(&mut buf),
+            ScreenId::Settings => render_settings(&mut buf, state),
+            ScreenId::Help => render_help(&mut buf),
+        }
+
+        render_status_row(&mut buf, state);
+
+        let screen_el: Element = get_el("term-screen");
+        screen_el.set_inner_html(&buf.render_html());
+        sync_input_overlay(state);
+
+        // Highlight active function key button
+        let ids = [
+            ("fk-help", ScreenId::Help),
+            ("fk-chat", ScreenId::Chat),
+            ("fk-bbs", ScreenId::Bbs),
+            ("fk-setup", ScreenId::Settings),
+            ("fk-games", ScreenId::Games),
+            ("fk-menu", ScreenId::Menu),
+        ];
+        for (id, target) in ids {
+            if let Some(el) = document().get_element_by_id(id) {
+                if state.screen == target {
+                    let _ = el.class_list().add_1("active");
+                } else {
+                    let _ = el.class_list().remove_1("active");
+                }
+            }
+        }
     }
 
     async fn fetch_openrouter_models(api_key: Option<String>) -> Result<Vec<ModelInfo>, String> {
@@ -195,20 +875,19 @@ mod app {
         opts.set_mode(RequestMode::Cors);
         opts.set_headers(&headers);
 
-        let request =
-            Request::new_with_str_and_init(OPENROUTER_MODELS_URL, &opts).map_err(|e| format!("{e:?}"))?;
+        let request = Request::new_with_str_and_init(OPENROUTER_MODELS_URL, &opts)
+            .map_err(|e| format!("{e:?}"))?;
 
         let resp_val = JsFuture::from(window().fetch_with_request(&request))
             .await
-            .map_err(|e| format!("モデル取得ネットワークエラー: {e:?}"))?;
+            .map_err(|e| format!("ネットワークエラー: {e:?}"))?;
         let resp: Response = resp_val.dyn_into().map_err(|e| format!("{e:?}"))?;
 
         if !resp.ok() {
-            return Err(format!("モデル取得エラー (HTTP {})", resp.status()));
+            return Err(format!("HTTP {} エラー", resp.status()));
         }
 
-        let text_promise = resp.text().map_err(|e| format!("{e:?}"))?;
-        let text_val = JsFuture::from(text_promise)
+        let text_val = JsFuture::from(resp.text().map_err(|e| format!("{e:?}"))?)
             .await
             .map_err(|e| format!("{e:?}"))?;
         let json_str = text_val
@@ -224,8 +903,7 @@ mod app {
         api_key: String,
         model: String,
         messages: Vec<Message>,
-        target_el: Element,
-        chat_box: Element,
+        state: Rc<RefCell<AppState>>,
     ) -> Result<String, String> {
         let headers = Headers::new().map_err(|e| format!("{e:?}"))?;
         headers
@@ -238,7 +916,7 @@ mod app {
             .set("HTTP-Referer", "https://github.com/seiumiyata/openrouter-chat")
             .map_err(|e| format!("{e:?}"))?;
         headers
-            .set("X-Title", "openrouter-chat-wasm")
+            .set("X-Title", "openrouter-chat-pc98-wasm")
             .map_err(|e| format!("{e:?}"))?;
 
         let body_struct = ChatRequest {
@@ -310,17 +988,35 @@ mod app {
                 .map_err(|e| format!("{e:?}"))?;
             line_buffer.push_str(&decoded);
 
+            let mut updated = false;
             while let Some(pos) = line_buffer.find('\n') {
                 let line: String = line_buffer.drain(..=pos).collect();
                 match parse_sse_line(&line) {
                     Ok(SseEvent::Content(delta)) => {
                         full_reply.push_str(&delta);
-                        target_el.set_inner_html(&render_markdown_safe(&full_reply));
-                        chat_box.set_scroll_top(chat_box.scroll_height());
+                        updated = true;
                     }
-                    Ok(SseEvent::Done) => return Ok(full_reply),
+                    Ok(SseEvent::Done) => {
+                        if updated {
+                            let mut st = state.borrow_mut();
+                            if let Some(last) = st.history.last_mut() {
+                                last.content = full_reply.clone();
+                            }
+                            render(&st);
+                        }
+                        return Ok(full_reply);
+                    }
                     Ok(SseEvent::Ignore) | Err(_) => {}
                 }
+            }
+
+            if updated {
+                let mut st = state.borrow_mut();
+                if let Some(last) = st.history.last_mut() {
+                    last.content = full_reply.clone();
+                }
+                st.chat_scroll = 0;
+                render(&st);
             }
         }
 
@@ -328,380 +1024,614 @@ mod app {
             && let Ok(SseEvent::Content(delta)) = parse_sse_line(&line_buffer)
         {
             full_reply.push_str(&delta);
-            target_el.set_inner_html(&render_markdown_safe(&full_reply));
         }
 
         Ok(full_reply)
     }
 
-    pub fn start() {
-        let open_settings_btn: HtmlButtonElement = get_el("open-settings-btn");
-        let close_settings_btn: HtmlButtonElement = get_el("close-settings-btn");
-        let save_settings_btn: HtmlButtonElement = get_el("save-settings-btn");
-        let settings_modal: Element = get_el("settings-modal");
-
-        let api_key_input: HtmlInputElement = get_el("api-key-input");
-        let toggle_key_btn: HtmlButtonElement = get_el("toggle-key-btn");
-        let fetch_models_btn: HtmlButtonElement = get_el("fetch-models-btn");
-        let model_filter_select: HtmlSelectElement = get_el("model-filter-select");
-        let model_search_input: HtmlInputElement = get_el("model-search-input");
-        let header_model_select: HtmlSelectElement = get_el("header-model-select");
-        let settings_model_select: HtmlSelectElement = get_el("settings-model-select");
-        let model_input: HtmlInputElement = get_el("model-input");
-        let system_input: HtmlTextAreaElement = get_el("system-input");
-
-        let prompt_input: HtmlTextAreaElement = get_el("prompt-input");
-        let send_btn: HtmlButtonElement = get_el("send-btn");
-        let clear_btn: HtmlButtonElement = get_el("clear-btn");
-
-        // Restore saved settings
-        let saved_key = load_setting(KEY_STORAGE);
-        if !saved_key.is_empty() {
-            api_key_input.set_value(&saved_key);
-        } else {
-            set_status("APIキーが未設定です。右上の「⚙ 設定」から入力してください。", false);
-        }
-
-        let saved_model = load_setting(MODEL_STORAGE);
-        let initial_model = if saved_model.is_empty() {
-            MUSE_SPARK_CONTRIBUTOR_ID.to_string()
-        } else {
-            saved_model
-        };
-        model_input.set_value(&initial_model);
-
-        let saved_sys = load_setting(SYSTEM_STORAGE);
-        if !saved_sys.is_empty() {
-            system_input.set_value(&saved_sys);
-        }
-
-        let state = Rc::new(RefCell::new(AppState {
-            history: Vec::new(),
-            all_models: default_models(),
-            is_streaming: false,
-        }));
-
-        refresh_model_lists(&state.borrow().all_models);
-
-        // Modal open/close
+    fn navigate_to(state: &Rc<RefCell<AppState>>, target: ScreenId) {
         {
-            let cb = Closure::<dyn FnMut()>::new(move || open_settings_modal());
-            open_settings_btn
-                .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-        {
-            let cb = Closure::<dyn FnMut()>::new(move || close_settings_modal());
-            close_settings_btn
-                .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-        {
-            let cb = Closure::<dyn FnMut()>::new(move || close_settings_modal());
-            save_settings_btn
-                .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-        {
-            let modal_el = settings_modal.clone();
-            let cb = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
-                if let Some(target) = ev.target()
-                    && target == *modal_el.as_ref()
-                {
-                    close_settings_modal();
+            let mut st = state.borrow_mut();
+            st.screen = target;
+            st.edit_target = EditTarget::None;
+            st.in_model_list = false;
+            match target {
+                ScreenId::Menu => {
+                    st.set_status("MENU | ↑↓/1-5/ENTER で選択", Color::Green);
                 }
-            });
-            settings_modal
-                .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-
-        // Toggle API key visibility
-        {
-            let key_el = api_key_input.clone();
-            let btn_el = toggle_key_btn.clone();
-            let cb = Closure::<dyn FnMut()>::new(move || {
-                if key_el.type_() == "password" {
-                    key_el.set_type("text");
-                    btn_el.set_text_content(Some("隠す"));
-                } else {
-                    key_el.set_type("password");
-                    btn_el.set_text_content(Some("表示"));
-                }
-            });
-            toggle_key_btn
-                .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-
-        // Save API key & system prompt
-        {
-            let el = api_key_input.clone();
-            let cb = Closure::<dyn FnMut()>::new(move || {
-                let val = el.value();
-                save_setting(KEY_STORAGE, &val);
-                if !val.trim().is_empty() {
-                    set_status("準備完了", false);
-                }
-            });
-            api_key_input
-                .add_event_listener_with_callback("input", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-        {
-            let el = system_input.clone();
-            let cb = Closure::<dyn FnMut()>::new(move || {
-                save_setting(SYSTEM_STORAGE, &el.value());
-            });
-            system_input
-                .add_event_listener_with_callback("input", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-
-        // Model selection syncing
-        {
-            let state_ref = Rc::clone(&state);
-            let h_sel = header_model_select.clone();
-            let m_inp = model_input.clone();
-            let cb = Closure::<dyn FnMut()>::new(move || {
-                let val = h_sel.value();
-                if !val.is_empty() {
-                    m_inp.set_value(&val);
-                    save_setting(MODEL_STORAGE, &val);
-                    refresh_model_lists(&state_ref.borrow().all_models);
-                }
-            });
-            header_model_select
-                .add_event_listener_with_callback("change", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-        {
-            let state_ref = Rc::clone(&state);
-            let s_sel = settings_model_select.clone();
-            let m_inp = model_input.clone();
-            let cb = Closure::<dyn FnMut()>::new(move || {
-                let val = s_sel.value();
-                if !val.is_empty() {
-                    m_inp.set_value(&val);
-                    save_setting(MODEL_STORAGE, &val);
-                    refresh_model_lists(&state_ref.borrow().all_models);
-                }
-            });
-            settings_model_select
-                .add_event_listener_with_callback("change", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-        {
-            let state_ref = Rc::clone(&state);
-            let m_inp = model_input.clone();
-            let cb = Closure::<dyn FnMut()>::new(move || {
-                save_setting(MODEL_STORAGE, &m_inp.value());
-                refresh_model_lists(&state_ref.borrow().all_models);
-            });
-            model_input
-                .add_event_listener_with_callback("input", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-
-        // Filter & search events
-        {
-            let state_ref = Rc::clone(&state);
-            let cb = Closure::<dyn FnMut()>::new(move || {
-                refresh_model_lists(&state_ref.borrow().all_models);
-            });
-            model_filter_select
-                .add_event_listener_with_callback("change", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-        {
-            let state_ref = Rc::clone(&state);
-            let cb = Closure::<dyn FnMut()>::new(move || {
-                refresh_model_lists(&state_ref.borrow().all_models);
-            });
-            model_search_input
-                .add_event_listener_with_callback("input", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
-        }
-
-        // Fetch models from OpenRouter API
-        {
-            let state_ref = Rc::clone(&state);
-            let btn = fetch_models_btn.clone();
-            let key_el = api_key_input.clone();
-            let cb = Closure::<dyn FnMut()>::new(move || {
-                let status_el: Element = get_el("models-status");
-                status_el.set_text_content(Some("OpenRouter API からモデル一覧を取得中..."));
-                btn.set_disabled(true);
-
-                let state_done = Rc::clone(&state_ref);
-                let btn_done = btn.clone();
-                let api_key = key_el.value();
-                let api_key_opt = if api_key.trim().is_empty() {
-                    None
-                } else {
-                    Some(api_key)
-                };
-
-                spawn_local(async move {
-                    match fetch_openrouter_models(api_key_opt).await {
-                        Ok(models) => {
-                            let total = models.len();
-                            state_done.borrow_mut().all_models = models;
-                            refresh_model_lists(&state_done.borrow().all_models);
-                            let shown = get_el::<HtmlSelectElement>("settings-model-select")
-                                .length();
-                            status_el.set_text_content(Some(&format!(
-                                "取得完了: {shown} 件表示 (全 {total} 件中)"
-                            )));
-                        }
-                        Err(err) => {
-                            status_el.set_text_content(Some(&format!("取得失敗: {err}")));
-                        }
+                ScreenId::Chat => {
+                    if st.api_key.trim().is_empty() {
+                        st.set_status("APIキー未設定です。F4 (SETUP) から入力してください。", Color::Yellow);
+                    } else {
+                        st.set_status("CHAT | ENTER:送信 / PgUp,PgDn:スクロール / F6:履歴消去", Color::Green);
                     }
-                    btn_done.set_disabled(false);
-                });
-            });
-            fetch_models_btn
-                .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
+                    st.chat_scroll = 0;
+                }
+                ScreenId::Settings => {
+                    st.set_status("SETUP | ↑↓で移動 / ENTERで編集・実行 / ESCでメニュー", Color::Green);
+                }
+                ScreenId::Bbs => {
+                    st.set_status("BBS | Phase 2 で実装予定 (ESC で戻る)", Color::Yellow);
+                }
+                ScreenId::Games => {
+                    st.set_status("GAMES | Phase 3 で実装予定 (ESC で戻る)", Color::Yellow);
+                }
+                ScreenId::Help => {
+                    st.set_status("HELP | ESC でメニューに戻る", Color::Green);
+                }
+            }
+            render(&st);
         }
 
-        // Send message
-        let trigger_send = {
-            let state = Rc::clone(&state);
-            Rc::new(move || {
-                if state.borrow().is_streaming {
-                    return;
+        if target == ScreenId::Chat {
+            let input: HtmlInputElement = get_el("term-input");
+            input.set_value("");
+            let _ = input.focus();
+        } else {
+            blur_input();
+        }
+    }
+
+    fn trigger_fetch_models(state: &Rc<RefCell<AppState>>) {
+        let api_key_opt = {
+            let mut st = state.borrow_mut();
+            if st.is_fetching_models {
+                return;
+            }
+            st.is_fetching_models = true;
+            st.set_status("OpenRouter API からモデル一覧を取得中...", Color::Yellow);
+            render(&st);
+            let k = st.api_key.trim().to_string();
+            if k.is_empty() { None } else { Some(k) }
+        };
+
+        let state_done = Rc::clone(state);
+        spawn_local(async move {
+            let result = fetch_openrouter_models(api_key_opt).await;
+            let mut st = state_done.borrow_mut();
+            st.is_fetching_models = false;
+            match result {
+                Ok(models) => {
+                    let total = models.len();
+                    st.all_models = models;
+                    st.persist_models_cache();
+                    let shown = st.filtered_models().len();
+                    st.model_list_idx = 0;
+                    st.model_list_scroll = 0;
+                    st.set_status(
+                        format!("モデル取得完了: {shown}件表示 (全{total}件をキャッシュ保存)"),
+                        Color::Green,
+                    );
                 }
-
-                let api_key_el: HtmlInputElement = get_el("api-key-input");
-                let model_el: HtmlInputElement = get_el("model-input");
-                let sys_el: HtmlTextAreaElement = get_el("system-input");
-                let prompt_el: HtmlTextAreaElement = get_el("prompt-input");
-                let send_el: HtmlButtonElement = get_el("send-btn");
-                let chat_box: Element = get_el("chat-messages");
-
-                let api_key = api_key_el.value().trim().to_string();
-                if api_key.is_empty() {
-                    set_status("OpenRouter APIキーを設定してください。", true);
-                    open_settings_modal();
-                    return;
+                Err(err) => {
+                    st.set_status(format!("モデル取得失敗: {err}"), Color::Red);
                 }
+            }
+            render(&st);
+        });
+    }
 
-                let model = model_el.value().trim().to_string();
-                let model = if model.is_empty() {
+    fn trigger_send_chat(state: &Rc<RefCell<AppState>>) {
+        let input: HtmlInputElement = get_el("term-input");
+        let prompt = input.value().trim().to_string();
+        if prompt.is_empty() {
+            return;
+        }
+
+        let (api_key, model, snapshot) = {
+            let mut st = state.borrow_mut();
+            if st.is_streaming {
+                return;
+            }
+            if st.api_key.trim().is_empty() {
+                st.set_status("APIキーが未設定です。F4 (SETUP) で設定してください。", Color::Red);
+                render(&st);
+                return;
+            }
+
+            input.set_value("");
+            st.is_streaming = true;
+            st.chat_scroll = 0;
+
+            if st.history.is_empty() && !st.system_prompt.trim().is_empty() {
+                let sys = st.system_prompt.trim().to_string();
+                st.history.push(Message::system(sys));
+            }
+            st.history.push(Message::user(prompt));
+            let snapshot = st.history.clone();
+            st.history.push(Message::assistant(""));
+            let model = if st.model.trim().is_empty() {
+                MUSE_SPARK_CONTRIBUTOR_ID.to_string()
+            } else {
+                st.model.trim().to_string()
+            };
+            st.set_status(format!("生成中 ({model})..."), Color::Yellow);
+            render(&st);
+
+            (st.api_key.trim().to_string(), model, snapshot)
+        };
+
+        let state_done = Rc::clone(state);
+        spawn_local(async move {
+            let result = stream_openrouter(api_key, model, snapshot, Rc::clone(&state_done)).await;
+            let mut st = state_done.borrow_mut();
+            st.is_streaming = false;
+            match result {
+                Ok(reply) => {
+                    if let Some(last) = st.history.last_mut() {
+                        last.content = reply;
+                    }
+                    st.persist_history();
+                    st.set_status("READY | 受信完了", Color::Green);
+                }
+                Err(err) => {
+                    if let Some(last) = st.history.last_mut() {
+                        last.content = format!("[ERROR] {err}");
+                    }
+                    st.set_status(format!("ERROR: {err}"), Color::Red);
+                }
+            }
+            render(&st);
+            if st.screen == ScreenId::Chat {
+                let input: HtmlInputElement = get_el("term-input");
+                let _ = input.focus();
+            }
+        });
+    }
+
+    fn clear_chat_history(state: &Rc<RefCell<AppState>>) {
+        let mut st = state.borrow_mut();
+        if st.is_streaming {
+            return;
+        }
+        st.history.clear();
+        st.chat_scroll = 0;
+        save_setting(HISTORY_STORAGE, "[]");
+        st.set_status("チャット履歴を消去しました", Color::Green);
+        render(&st);
+    }
+
+    fn commit_settings_edit(state: &Rc<RefCell<AppState>>) {
+        let input: HtmlInputElement = get_el("term-input");
+        let val = input.value();
+        let mut st = state.borrow_mut();
+        match st.edit_target {
+            EditTarget::ApiKey => {
+                st.api_key = val.trim().to_string();
+                save_setting(KEY_STORAGE, &st.api_key);
+                st.set_status("APIキーをブラウザに保存しました", Color::Green);
+            }
+            EditTarget::Search => {
+                st.search_query = val;
+                st.model_list_idx = 0;
+                st.model_list_scroll = 0;
+                let count = st.filtered_models().len();
+                st.set_status(format!("検索フィルタ適用: {count}件一致"), Color::Green);
+            }
+            EditTarget::ModelId => {
+                let m = val.trim();
+                st.model = if m.is_empty() {
                     MUSE_SPARK_CONTRIBUTOR_ID.to_string()
                 } else {
-                    model
+                    m.to_string()
                 };
+                save_setting(MODEL_STORAGE, &st.model);
+                let msg = format!("モデルを設定しました: {}", st.model);
+                st.set_status(msg, Color::Green);
+            }
+            EditTarget::SystemPrompt => {
+                st.system_prompt = val.trim().to_string();
+                save_setting(SYSTEM_STORAGE, &st.system_prompt);
+                st.set_status("システムプロンプトを保存しました", Color::Green);
+            }
+            EditTarget::None => {}
+        }
+        st.edit_target = EditTarget::None;
+        input.set_value("");
+        render(&st);
+        blur_input();
+    }
 
-                let prompt = prompt_el.value().trim().to_string();
-                if prompt.is_empty() {
-                    return;
-                }
-
-                prompt_el.set_value("");
-                save_setting(KEY_STORAGE, &api_key);
-                save_setting(MODEL_STORAGE, &model);
-
-                let sys_prompt = sys_el.value().trim().to_string();
-                save_setting(SYSTEM_STORAGE, &sys_prompt);
-
-                {
+    fn activate_settings_field(state: &Rc<RefCell<AppState>>) {
+        let field = SETTINGS_FIELDS[state.borrow().settings_idx];
+        match field {
+            SettingsField::ApiKey => {
+                let val = {
                     let mut st = state.borrow_mut();
-                    st.is_streaming = true;
-                    if st.history.is_empty() && !sys_prompt.is_empty() {
-                        st.history.push(Message::system(sys_prompt));
-                    }
-                    st.history.push(Message::user(prompt.clone()));
+                    st.edit_target = EditTarget::ApiKey;
+                    st.set_status("APIキーを入力して ENTER で保存 / ESC でキャンセル", Color::Yellow);
+                    render(&st);
+                    st.api_key.clone()
+                };
+                focus_input_with_value(&val);
+            }
+            SettingsField::FetchModels => {
+                trigger_fetch_models(state);
+            }
+            SettingsField::Filter => {
+                let mut st = state.borrow_mut();
+                st.cycle_filter(true);
+                let label = st.filter_label();
+                let cnt = st.filtered_models().len();
+                st.set_status(format!("フィルタ切替: {label} ({cnt}件)"), Color::Green);
+                render(&st);
+            }
+            SettingsField::Search => {
+                let val = {
+                    let mut st = state.borrow_mut();
+                    st.edit_target = EditTarget::Search;
+                    st.set_status("検索語を入力して ENTER / ESC でキャンセル", Color::Yellow);
+                    render(&st);
+                    st.search_query.clone()
+                };
+                focus_input_with_value(&val);
+            }
+            SettingsField::ModelList => {
+                let mut st = state.borrow_mut();
+                if st.filtered_models().is_empty() {
+                    st.set_status("モデル一覧が空です。「2. FETCH MODELS」を実行してください。", Color::Yellow);
+                } else {
+                    st.in_model_list = true;
+                    st.set_status("モデル選択中: ↑↓/PgUp/PgDn で移動 / ENTERで決定 / ESCで戻る", Color::Cyan);
                 }
+                render(&st);
+            }
+            SettingsField::ModelId => {
+                let val = {
+                    let mut st = state.borrow_mut();
+                    st.edit_target = EditTarget::ModelId;
+                    st.set_status("モデルIDを入力して ENTER / ESC でキャンセル", Color::Yellow);
+                    render(&st);
+                    st.model.clone()
+                };
+                focus_input_with_value(&val);
+            }
+            SettingsField::SystemPrompt => {
+                let val = {
+                    let mut st = state.borrow_mut();
+                    st.edit_target = EditTarget::SystemPrompt;
+                    st.set_status("システムプロンプトを入力して ENTER / ESC でキャンセル", Color::Yellow);
+                    render(&st);
+                    st.system_prompt.clone()
+                };
+                focus_input_with_value(&val);
+            }
+            SettingsField::ClearChat => {
+                clear_chat_history(state);
+            }
+        }
+    }
 
-                send_el.set_disabled(true);
-                set_status(&format!("生成中 ({model})..."), false);
+    fn handle_global_keydown(state: &Rc<RefCell<AppState>>, ev: &KeyboardEvent) {
+        if ev.is_composing() {
+            return;
+        }
+        let key = ev.key();
 
-                append_message_bubble(&chat_box, "user", &prompt);
-                let assistant_body = append_message_bubble(&chat_box, "assistant", "");
+        // Function keys always navigate across screens
+        match key.as_str() {
+            "F1" => {
+                ev.prevent_default();
+                navigate_to(state, ScreenId::Help);
+                return;
+            }
+            "F2" => {
+                ev.prevent_default();
+                navigate_to(state, ScreenId::Chat);
+                return;
+            }
+            "F3" => {
+                ev.prevent_default();
+                navigate_to(state, ScreenId::Bbs);
+                return;
+            }
+            "F4" => {
+                ev.prevent_default();
+                navigate_to(state, ScreenId::Settings);
+                return;
+            }
+            "F5" => {
+                ev.prevent_default();
+                navigate_to(state, ScreenId::Games);
+                return;
+            }
+            _ => {}
+        }
 
-                let messages_snapshot = state.borrow().history.clone();
-                let state_done = Rc::clone(&state);
-
-                spawn_local(async move {
-                    let result = stream_openrouter(
-                        api_key,
-                        model,
-                        messages_snapshot,
-                        assistant_body.clone(),
-                        chat_box,
-                    )
-                    .await;
-
-                    let mut st = state_done.borrow_mut();
-                    st.is_streaming = false;
-                    send_el.set_disabled(false);
-
-                    match result {
-                        Ok(reply) => {
-                            st.history.push(Message::assistant(reply));
-                            set_status("準備完了", false);
-                        }
-                        Err(err) => {
-                            st.history.pop();
-                            assistant_body.set_text_content(Some(&format!("[エラー] {err}")));
-                            set_status(&err, true);
-                        }
-                    }
-                });
-            })
+        let (screen, edit_target, in_model_list) = {
+            let st = state.borrow();
+            (st.screen, st.edit_target, st.in_model_list)
         };
 
-        {
-            let send_fn = Rc::clone(&trigger_send);
-            let cb = Closure::<dyn FnMut()>::new(move || {
-                send_fn();
-            });
-            send_btn
-                .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
-                .unwrap();
-            cb.forget();
+        // Settings inline input editor
+        if screen == ScreenId::Settings && edit_target != EditTarget::None {
+            if key == "Enter" {
+                ev.prevent_default();
+                commit_settings_edit(state);
+            } else if key == "Escape" {
+                ev.prevent_default();
+                let mut st = state.borrow_mut();
+                st.edit_target = EditTarget::None;
+                st.set_status("編集をキャンセルしました", Color::DimWhite);
+                render(&st);
+                blur_input();
+            }
+            return;
         }
-        {
-            let send_fn = Rc::clone(&trigger_send);
-            let cb = Closure::<dyn FnMut(KeyboardEvent)>::new(move |ev: KeyboardEvent| {
-                if ev.key() == "Enter" && !ev.shift_key() && !ev.is_composing() {
+
+        // Chat screen
+        if screen == ScreenId::Chat {
+            match key.as_str() {
+                "Escape" => {
                     ev.prevent_default();
-                    send_fn();
+                    navigate_to(state, ScreenId::Menu);
                 }
+                "Enter" => {
+                    if !ev.shift_key() {
+                        ev.prevent_default();
+                        trigger_send_chat(state);
+                    }
+                }
+                "F6" => {
+                    ev.prevent_default();
+                    clear_chat_history(state);
+                }
+                "l" | "L" if ev.ctrl_key() => {
+                    ev.prevent_default();
+                    clear_chat_history(state);
+                }
+                "PageUp" => {
+                    ev.prevent_default();
+                    let mut st = state.borrow_mut();
+                    st.chat_scroll = st.chat_scroll.saturating_add(10);
+                    render(&st);
+                }
+                "PageDown" => {
+                    ev.prevent_default();
+                    let mut st = state.borrow_mut();
+                    st.chat_scroll = st.chat_scroll.saturating_sub(10);
+                    render(&st);
+                }
+                "ArrowUp" => {
+                    ev.prevent_default();
+                    let mut st = state.borrow_mut();
+                    st.chat_scroll = st.chat_scroll.saturating_add(1);
+                    render(&st);
+                }
+                "ArrowDown" => {
+                    ev.prevent_default();
+                    let mut st = state.borrow_mut();
+                    st.chat_scroll = st.chat_scroll.saturating_sub(1);
+                    render(&st);
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // Settings screen navigation
+        if screen == ScreenId::Settings {
+            if in_model_list {
+                match key.as_str() {
+                    "Escape" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.in_model_list = false;
+                        st.set_status("モデル一覧から戻りました", Color::Green);
+                        render(&st);
+                    }
+                    "ArrowUp" | "k" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        if st.model_list_idx > 0 {
+                            st.model_list_idx -= 1;
+                            if st.model_list_idx < st.model_list_scroll {
+                                st.model_list_scroll = st.model_list_idx;
+                            }
+                        }
+                        render(&st);
+                    }
+                    "ArrowDown" | "j" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        let len = st.filtered_models().len();
+                        if st.model_list_idx + 1 < len {
+                            st.model_list_idx += 1;
+                            if st.model_list_idx >= st.model_list_scroll + 6 {
+                                st.model_list_scroll = st.model_list_idx + 1 - 6;
+                            }
+                        }
+                        render(&st);
+                    }
+                    "PageUp" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.model_list_idx = st.model_list_idx.saturating_sub(6);
+                        st.model_list_scroll = st.model_list_scroll.saturating_sub(6);
+                        render(&st);
+                    }
+                    "PageDown" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        let len = st.filtered_models().len();
+                        if len > 0 {
+                            st.model_list_idx = (st.model_list_idx + 6).min(len - 1);
+                            if st.model_list_idx >= st.model_list_scroll + 6 {
+                                st.model_list_scroll = st.model_list_idx + 1 - 6;
+                            }
+                        }
+                        render(&st);
+                    }
+                    "Enter" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        let filtered = st.filtered_models();
+                        if let Some(m) = filtered.get(st.model_list_idx) {
+                            st.model = m.id.clone();
+                            save_setting(MODEL_STORAGE, &st.model);
+                            st.in_model_list = false;
+                            let msg = format!("モデルを選択しました: {}", st.model);
+                            st.set_status(msg, Color::Green);
+                        }
+                        render(&st);
+                    }
+                    _ => {}
+                }
+                return;
+            }
+
+            match key.as_str() {
+                "Escape" => {
+                    ev.prevent_default();
+                    navigate_to(state, ScreenId::Menu);
+                }
+                "ArrowUp" | "k" => {
+                    ev.prevent_default();
+                    let mut st = state.borrow_mut();
+                    st.settings_idx = if st.settings_idx == 0 {
+                        SETTINGS_FIELDS.len() - 1
+                    } else {
+                        st.settings_idx - 1
+                    };
+                    render(&st);
+                }
+                "ArrowDown" | "j" | "Tab" => {
+                    ev.prevent_default();
+                    let mut st = state.borrow_mut();
+                    if key == "Tab" && ev.shift_key() {
+                        st.settings_idx = if st.settings_idx == 0 {
+                            SETTINGS_FIELDS.len() - 1
+                        } else {
+                            st.settings_idx - 1
+                        };
+                    } else {
+                        st.settings_idx = (st.settings_idx + 1) % SETTINGS_FIELDS.len();
+                    }
+                    render(&st);
+                }
+                "ArrowLeft" if SETTINGS_FIELDS[state.borrow().settings_idx] == SettingsField::Filter => {
+                    ev.prevent_default();
+                    let mut st = state.borrow_mut();
+                    st.cycle_filter(false);
+                    render(&st);
+                }
+                "ArrowRight" if SETTINGS_FIELDS[state.borrow().settings_idx] == SettingsField::Filter => {
+                    ev.prevent_default();
+                    let mut st = state.borrow_mut();
+                    st.cycle_filter(true);
+                    render(&st);
+                }
+                "Enter" => {
+                    ev.prevent_default();
+                    activate_settings_field(state);
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // Main menu screen
+        if screen == ScreenId::Menu {
+            match key.as_str() {
+                "ArrowUp" | "k" => {
+                    ev.prevent_default();
+                    let mut st = state.borrow_mut();
+                    st.menu_idx = if st.menu_idx == 0 {
+                        MENU_ITEMS.len() - 1
+                    } else {
+                        st.menu_idx - 1
+                    };
+                    render(&st);
+                }
+                "ArrowDown" | "j" | "Tab" => {
+                    ev.prevent_default();
+                    let mut st = state.borrow_mut();
+                    if key == "Tab" && ev.shift_key() {
+                        st.menu_idx = if st.menu_idx == 0 {
+                            MENU_ITEMS.len() - 1
+                        } else {
+                            st.menu_idx - 1
+                        };
+                    } else {
+                        st.menu_idx = (st.menu_idx + 1) % MENU_ITEMS.len();
+                    }
+                    render(&st);
+                }
+                "Enter" => {
+                    ev.prevent_default();
+                    let target = MENU_ITEMS[state.borrow().menu_idx].2;
+                    navigate_to(state, target);
+                }
+                "1" | "2" | "3" | "4" | "5" => {
+                    if let Ok(n) = key.parse::<usize>()
+                        && let Some((_, _, target)) = MENU_ITEMS.get(n - 1)
+                    {
+                        ev.prevent_default();
+                        state.borrow_mut().menu_idx = n - 1;
+                        navigate_to(state, *target);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // BBS / Games / Help screens
+        if key == "Escape" {
+            ev.prevent_default();
+            navigate_to(state, ScreenId::Menu);
+        }
+    }
+
+    fn bind_fkey_button(id: &str, target: ScreenId, state: &Rc<RefCell<AppState>>) {
+        let btn: HtmlButtonElement = get_el(id);
+        let st = Rc::clone(state);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            navigate_to(&st, target);
+        });
+        btn.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
+            .unwrap();
+        cb.forget();
+    }
+
+    pub fn start() {
+        let state = Rc::new(RefCell::new(AppState::new()));
+        render(&state.borrow());
+
+        // Function key clickable buttons (row 24 equivalent, works on mobile tap & PC click)
+        bind_fkey_button("fk-help", ScreenId::Help, &state);
+        bind_fkey_button("fk-chat", ScreenId::Chat, &state);
+        bind_fkey_button("fk-bbs", ScreenId::Bbs, &state);
+        bind_fkey_button("fk-setup", ScreenId::Settings, &state);
+        bind_fkey_button("fk-games", ScreenId::Games, &state);
+        bind_fkey_button("fk-menu", ScreenId::Menu, &state);
+
+        // Global keyboard navigation
+        {
+            let st = Rc::clone(&state);
+            let cb = Closure::<dyn FnMut(KeyboardEvent)>::new(move |ev: KeyboardEvent| {
+                handle_global_keydown(&st, &ev);
             });
-            prompt_input
+            window()
                 .add_event_listener_with_callback("keydown", cb.as_ref().unchecked_ref())
                 .unwrap();
             cb.forget();
         }
+
+        // Clicking on the screen frame focuses the input if in Chat or Settings edit mode
         {
-            let state = Rc::clone(&state);
+            let screen_el: HtmlElement = get_el("term-screen");
+            let st = Rc::clone(&state);
             let cb = Closure::<dyn FnMut()>::new(move || {
-                if state.borrow().is_streaming {
-                    return;
+                let s = st.borrow();
+                if s.screen == ScreenId::Chat
+                    || (s.screen == ScreenId::Settings && s.edit_target != EditTarget::None)
+                {
+                    let input: HtmlInputElement = get_el("term-input");
+                    let _ = input.focus();
                 }
-                state.borrow_mut().history.clear();
-                let chat_box: Element = get_el("chat-messages");
-                chat_box.set_inner_html("");
-                set_status("会話履歴をリセットしました", false);
             });
-            clear_btn
+            screen_el
                 .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
                 .unwrap();
             cb.forget();

@@ -1,0 +1,26 @@
+{
+  "name": "PC-98 NET - OpenRouter AI Terminal",
+  "short_name": "PC-98 AI",
+  "description": "PC-98風 80x25 テキスト画面の OpenRouter AI チャット & 草の根BBS PWA",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "orientation": "any",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
