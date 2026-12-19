@@ -9,6 +9,7 @@ mod rogue_neo;
 mod screen;
 mod sprites;
 mod sudoku_98;
+mod wiz_98;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {}
@@ -31,6 +32,7 @@ mod app {
     use crate::rogue_neo::RogueNeo;
     use crate::sprites::SpriteBank;
     use crate::sudoku_98::Sudoku98;
+    use crate::wiz_98::Wiz98;
     use crate::screen::{
         Color, ScreenId, TextBuffer, ellipsis_cols, pad_right_cols, truncate_cols, wrap_text,
     };
@@ -61,11 +63,12 @@ mod app {
     const ACTION_98_BEST_STORAGE: &str = "action_98_best_wave";
     const EXILE_98_BEST_STORAGE: &str = "exile_98_best_wave";
     const SUDOKU_98_SOLVED_STORAGE: &str = "sudoku_98_solved";
+    const WIZ_98_BEST_STORAGE: &str = "wiz_98_best_floor";
 
     const MENU_ITEMS: &[(&str, &str, ScreenId)] = &[
         ("1. AI CHAT", "OpenRouter LLM 対話ターミナル", ScreenId::Chat),
         ("2. BBS", "草の根掲示板 (住人50人 / AI自動投稿)", ScreenId::Bbs),
-        ("3. GAMES", "ゲーム広場 (ローグ4作 + 数独)", ScreenId::Games),
+        ("3. GAMES", "ゲーム広場 (全6作プレイ可)", ScreenId::Games),
         ("4. SETUP / MODELS", "Proxy・APIキー・モデル設定", ScreenId::Settings),
         ("5. HELP", "操作ガイド・キーボード一覧", ScreenId::Help),
     ];
@@ -78,6 +81,7 @@ mod app {
         Action98,
         Exile98,
         Sudoku98,
+        Wiz98,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +184,7 @@ mod app {
         action_98: Action98,
         exile_98: Exile98,
         sudoku_98: Sudoku98,
+        wiz_98: Wiz98,
         sprites: SpriteBank,
         // Login gate state
         authenticated: bool,
@@ -309,6 +314,10 @@ mod app {
                 sudoku_98: Sudoku98::new(
                     (js_sys::Date::now() as u32) ^ 0x50D0_9801,
                     load_setting(SUDOKU_98_SOLVED_STORAGE).parse().unwrap_or(0),
+                ),
+                wiz_98: Wiz98::new(
+                    (js_sys::Date::now() as u32) ^ 0x0123_9801,
+                    load_setting(WIZ_98_BEST_STORAGE).parse().unwrap_or(1),
                 ),
                 sprites: SpriteBank::new(),
                 authenticated: !needs_login,
@@ -1207,7 +1216,7 @@ mod app {
         buf.put_str(
             3,
             4,
-            "遊ぶゲームを選択してください (↑/↓/1-5/ENTER):",
+            "遊ぶゲームを選択してください (↑/↓/1-6/ENTER):",
             Color::Yellow,
             Color::Black,
         );
@@ -1217,7 +1226,8 @@ mod app {
             ("2. ROGUE-98 NEO", "PC-98ドット絵風 × スクロールローグ", "[PLAYABLE]"),
             ("3. ACTION-98", "POE2風ダークARPG (スクロール対応)", "[PLAYABLE]"),
             ("4. EXILE-98", "POE2風ハクスラARPG (装備/瓶/Boss)", "[PLAYABLE]"),
-            ("5. SUDOKU-98", "9x9 クラシック数独 (メモ/ヒント付)", "[NEW!]"),
+            ("5. SUDOKU-98", "9x9 クラシック数独 (メモ/ヒント付)", "[PLAYABLE]"),
+            ("6. WIZ-98", "一人称3D迷宮RPG (ウィザードリィ風)", "[NEW!]"),
         ];
         for (i, (name, desc, badge)) in entries.iter().enumerate() {
             let row = 6 + i * 2;
@@ -1387,7 +1397,7 @@ mod app {
         let show = state.screen == ScreenId::Games
             && matches!(
                 state.game_mode,
-                GameMode::RogueNeo | GameMode::Action98 | GameMode::Exile98
+                GameMode::RogueNeo | GameMode::Action98 | GameMode::Exile98 | GameMode::Wiz98
             );
         if !show {
             let _ = canvas.class_list().add_1("hidden");
@@ -1401,6 +1411,7 @@ mod app {
                 GameMode::RogueNeo => state.rogue_neo.draw(&ctx, &state.sprites),
                 GameMode::Action98 => state.action_98.draw(&ctx, &state.sprites),
                 GameMode::Exile98 => state.exile_98.draw(&ctx, &state.sprites),
+                GameMode::Wiz98 => state.wiz_98.draw(&ctx, &state.sprites),
                 _ => {}
             }
         }
@@ -3028,13 +3039,13 @@ mod app {
                     "ArrowUp" | "k" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        st.game_menu_idx = if st.game_menu_idx == 0 { 4 } else { st.game_menu_idx - 1 };
+                        st.game_menu_idx = if st.game_menu_idx == 0 { 5 } else { st.game_menu_idx - 1 };
                         render(&st);
                     }
                     "ArrowDown" | "j" | "Tab" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        st.game_menu_idx = (st.game_menu_idx + 1) % 5;
+                        st.game_menu_idx = (st.game_menu_idx + 1) % 6;
                         render(&st);
                     }
                     "1" => {
@@ -3077,6 +3088,14 @@ mod app {
                         st.set_status("SUDOKU-98 | 矢印/hjkl:移動  1-9:入力  0/BS:消去  M:メモ  H:ヒント  D:難易度  N:新規", Color::Green);
                         render(&st);
                     }
+                    "6" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.game_menu_idx = 5;
+                        st.game_mode = GameMode::Wiz98;
+                        st.set_status("WIZ-98 | ↑W:前進 ←→AD:旋回 ↓S:反転 C:休憩 >:階段 戦闘1-4", Color::Cyan);
+                        render(&st);
+                    }
                     "Enter" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
@@ -3097,9 +3116,13 @@ mod app {
                                 st.game_mode = GameMode::Exile98;
                                 st.set_status("EXILE-98 | WASD:移動 Z/SPC:斬撃 X/SHF:回避 C:炎 V:氷 1/2:瓶 E:装備", Color::Yellow);
                             }
-                            _ => {
+                            4 => {
                                 st.game_mode = GameMode::Sudoku98;
                                 st.set_status("SUDOKU-98 | 矢印/hjkl:移動  1-9:入力  0/BS:消去  M:メモ  H:ヒント  D:難易度  N:新規", Color::Green);
+                            }
+                            _ => {
+                                st.game_mode = GameMode::Wiz98;
+                                st.set_status("WIZ-98 | ↑W:前進 ←→AD:旋回 ↓S:反転 C:休憩 >:階段 戦闘1-4", Color::Cyan);
                             }
                         }
                         render(&st);
@@ -3334,6 +3357,35 @@ mod app {
                     }
                     save_setting(SUDOKU_98_SOLVED_STORAGE, &st.sudoku_98.solved_count.to_string());
                     render(&st);
+                }
+                GameMode::Wiz98 => {
+                    let mut st = state.borrow_mut();
+                    match key.as_str() {
+                        "Escape" => {
+                            ev.prevent_default();
+                            st.game_mode = GameMode::Menu;
+                            st.set_status("GAMES | ↑↓/1-6/ENTER で選択 / ESCでメニュー", Color::Green);
+                            render(&st);
+                            return;
+                        }
+                        "ArrowUp" | "w" | "W" => { ev.prevent_default(); st.wiz_98.step_forward(); }
+                        "ArrowDown" | "s" | "S" => { ev.prevent_default(); st.wiz_98.turn_around(); }
+                        "ArrowLeft" | "a" | "A" => { ev.prevent_default(); st.wiz_98.turn_left(); }
+                        "ArrowRight" | "d" | "D" => { ev.prevent_default(); st.wiz_98.turn_right(); }
+                        ">" | "." | "Enter" => { ev.prevent_default(); st.wiz_98.try_descend(); }
+                        "c" | "C" => { ev.prevent_default(); st.wiz_98.camp_rest(); }
+                        "1" => { ev.prevent_default(); st.wiz_98.cmd_attack(); }
+                        "2" => { ev.prevent_default(); st.wiz_98.cmd_fire(); }
+                        "3" => { ev.prevent_default(); st.wiz_98.cmd_heal(); }
+                        "4" => { ev.prevent_default(); st.wiz_98.cmd_run(); }
+                        "r" | "R" => {
+                            ev.prevent_default();
+                            st.wiz_98.restart(js_sys::Date::now() as u32);
+                        }
+                        _ => return,
+                    }
+                    save_setting(WIZ_98_BEST_STORAGE, &st.wiz_98.best_floor.to_string());
+                    draw_canvas(&st);
                 }
             }
             return;

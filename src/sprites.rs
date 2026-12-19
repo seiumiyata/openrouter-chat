@@ -19,6 +19,13 @@ pub struct SpriteBank {
     pub arpg_knight: HtmlImageElement,
     pub arpg_mage: HtmlImageElement,
     pub arpg_boss: HtmlImageElement,
+    // WIZ-98 (Classic PC-98 Wizardry-style monster portraits)
+    pub wiz_slime: HtmlImageElement,
+    pub wiz_goblin: HtmlImageElement,
+    pub wiz_skeleton: HtmlImageElement,
+    pub wiz_wraith: HtmlImageElement,
+    pub wiz_mage: HtmlImageElement,
+    pub wiz_dragon: HtmlImageElement,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -42,6 +49,12 @@ impl SpriteBank {
             arpg_knight: Self::load("sprites/arpg_knight.png"),
             arpg_mage: Self::load("sprites/arpg_mage.png"),
             arpg_boss: Self::load("sprites/arpg_boss.png"),
+            wiz_slime: Self::load("sprites/wiz_slime.png"),
+            wiz_goblin: Self::load("sprites/wiz_goblin.png"),
+            wiz_skeleton: Self::load("sprites/wiz_skeleton.png"),
+            wiz_wraith: Self::load("sprites/wiz_wraith.png"),
+            wiz_mage: Self::load("sprites/wiz_mage.png"),
+            wiz_dragon: Self::load("sprites/wiz_dragon.png"),
         }
     }
 
