@@ -303,7 +303,7 @@ mod app {
                 out.push(("下段のプロンプトにメッセージを入力し、Enter で送信します。".to_string(), Color::DimWhite));
                 out.push((String::new(), Color::White));
                 out.push(("TIPS:".to_string(), Color::Yellow));
-                out.push(("  ・F4 で APIキー設定 / モデル取得・切替ができます".to_string(), Color::DimWhite));
+                out.push(("  ・F4 でモデル取得・切替・設定ができます".to_string(), Color::DimWhite));
                 out.push(("  ・PgUp / PgDn または ↑ / ↓ で履歴スクロールできます".to_string(), Color::DimWhite));
                 out.push(("  ・ESC でメインメニューに戻ります".to_string(), Color::DimWhite));
                 return out;
@@ -1108,9 +1108,11 @@ mod app {
 
         if show {
             let _ = input.class_list().remove_1("hidden");
+            let _ = input.class_list().remove_1("masked");
             match state.screen {
                 ScreenId::Login => {
-                    input.set_type("password");
+                    input.set_type("text");
+                    let _ = input.class_list().add_1("masked");
                     input.set_placeholder("パスコードを入力して Enter...");
                     input.set_disabled(state.login_busy);
                 }
@@ -1140,7 +1142,8 @@ mod app {
                             input.set_placeholder("https://openrouter-chat-proxy.xxx.workers.dev");
                         }
                         EditTarget::ProxyToken => {
-                            input.set_type("password");
+                            input.set_type("text");
+                            let _ = input.class_list().add_1("masked");
                             input.set_placeholder("APP_ACCESS_TOKEN (任意)");
                         }
                         EditTarget::ApiKey => {
@@ -1222,6 +1225,12 @@ mod app {
         }
     }
 
+    fn encode_header_token(token: &str) -> String {
+        js_sys::encode_uri_component(token.trim())
+            .as_string()
+            .unwrap_or_else(|| token.trim().to_string())
+    }
+
     async fn read_http_error(resp: &Response) -> String {
         let status = resp.status();
         let body = if let Ok(p) = resp.text() {
@@ -1270,7 +1279,7 @@ mod app {
                 && !tok.trim().is_empty()
             {
                 headers
-                    .set("X-App-Token", tok.trim())
+                    .set("X-App-Token", &encode_header_token(&tok))
                     .map_err(|e| format!("{e:?}"))?;
             }
             format!("{base}/api/models")
@@ -1332,7 +1341,7 @@ mod app {
                 && !tok.trim().is_empty()
             {
                 headers
-                    .set("X-App-Token", tok.trim())
+                    .set("X-App-Token", &encode_header_token(&tok))
                     .map_err(|e| format!("{e:?}"))?;
             }
             format!("{base}/api/chat")
@@ -1453,7 +1462,7 @@ mod app {
         let headers = Headers::new().map_err(|e| format!("{e:?}"))?;
         if !token.trim().is_empty() {
             headers
-                .set("X-App-Token", token.trim())
+                .set("X-App-Token", &encode_header_token(&token))
                 .map_err(|e| format!("{e:?}"))?;
         }
         let opts = RequestInit::new();
@@ -1772,7 +1781,7 @@ mod app {
                 && !tok.trim().is_empty()
             {
                 headers
-                    .set("X-App-Token", tok.trim())
+                    .set("X-App-Token", &encode_header_token(&tok))
                     .map_err(|e| format!("{e:?}"))?;
             }
             format!("{base}/api/chat")
@@ -2095,7 +2104,7 @@ mod app {
     }
 
     fn handle_global_keydown(state: &Rc<RefCell<AppState>>, ev: &KeyboardEvent) {
-        if ev.is_composing() {
+        if ev.is_composing() || ev.key_code() == 229 {
             return;
         }
         let key = ev.key();

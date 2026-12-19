@@ -103,7 +103,12 @@ function extractAppToken(request) {
   const raw =
     request.headers.get("X-App-Token") ||
     (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-  return raw.trim();
+  const trimmed = raw.trim();
+  try {
+    return decodeURIComponent(trimmed);
+  } catch {
+    return trimmed;
+  }
 }
 
 export default {

@@ -147,6 +147,10 @@ body {
   color: #666666;
 }
 
+.term-input.masked {
+  -webkit-text-security: disc;
+}
+
 /* PC-98 function key bar aligned precisely to row 24 */
 .fkey-bar {
   position: absolute;
