@@ -13,8 +13,9 @@ fn main() {}
 mod app {
     use crate::action_98::Action98;
     use crate::bbs::{
-        AUTO_BBS_FREE_MODELS, BBS_STORAGE_KEY, BOARDS, BbsStore, MAX_AUTO_THREADS_PER_BOARD,
-        MAX_POSTS_PER_THREAD, parse_new_thread_response, sanitize_bbs_text,
+        AUTO_BBS_FREE_MODELS, BBS_HANDLE_STORAGE_KEY, BBS_STORAGE_KEY, BOARDS, BbsStore,
+        MAX_AUTO_THREADS_PER_BOARD, MAX_POSTS_PER_THREAD, parse_new_thread_response,
+        sanitize_bbs_text,
     };
     use crate::bbs_personas::{next_rand, pick_board_for, pick_persona};
     use crate::client::{
@@ -80,6 +81,7 @@ mod app {
         None,
         NewThreadTitle,
         Reply,
+        SetHandle,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +159,7 @@ mod app {
         bbs_auto_model_idx: usize,
         bbs_auto_rng: u64,
         bbs_auto_last_note: String,
+        bbs_handle: String,
         // Games state
         game_mode: GameMode,
         game_menu_idx: usize,
@@ -268,6 +271,10 @@ mod app {
                 bbs_auto_model_idx: 0,
                 bbs_auto_rng: (js_sys::Date::now() as u64) ^ 0xA5A5_5A5A_1357_2468,
                 bbs_auto_last_note: String::new(),
+                bbs_handle: {
+                    let h = load_setting(BBS_HANDLE_STORAGE_KEY);
+                    if h.trim().is_empty() { "YOU".to_string() } else { h.trim().to_string() }
+                },
                 game_mode: GameMode::Menu,
                 game_menu_idx: 0,
                 classic_rogue: ClassicRogue::new(js_sys::Date::now() as u32),
@@ -960,10 +967,11 @@ mod app {
                     );
                     buf.put_field(row, 4, 72, &line, fg, bg);
                 }
-                buf.put_str(
+                buf.put_field(
                     14,
                     4,
-                    "保存先: ブラウザの localStorage (オフライン閲覧・投稿可)",
+                    72,
+                    &format!("あなたのハンドル名: {}  (Hキーで変更 / localStorage保存)", state.bbs_handle),
                     Color::Green,
                     Color::Black,
                 );
@@ -979,11 +987,24 @@ mod app {
                 let auto_col = if state.bbs_auto_enabled { Color::Yellow } else { Color::Cyan };
                 buf.put_field(16, 4, 72, &auto_line, auto_col, Color::Black);
                 let note = if state.bbs_auto_last_note.is_empty() {
-                    "機能: 新規スレ(N) / レス(R) / F6:自動ON/OFF / F7:今すぐ1人投稿".to_string()
+                    "操作: H:名前変更 / F6:自動ON/OFF / F7:今すぐ1人投稿".to_string()
                 } else {
                     format!("最新: {}", state.bbs_auto_last_note)
                 };
                 buf.put_field(18, 4, 72, &note, Color::DimWhite, Color::Black);
+                if state.bbs_input_mode == BbsInputMode::SetHandle {
+                    buf.draw_box(
+                        20,
+                        0,
+                        3,
+                        80,
+                        Some("ハンドル名を設定 (最大16文字 / ENTERで保存 / ESCで取消)"),
+                        Color::Yellow,
+                        Color::White,
+                        Color::Black,
+                    );
+                    buf.put_str(21, 2, ">", Color::Yellow, Color::Black);
+                }
             }
             BbsView::Threads => {
                 let board_name = BOARDS
@@ -1017,8 +1038,15 @@ mod app {
                         Color::Black,
                     );
                 } else {
-                    for (i, t) in threads.iter().take(16).enumerate() {
-                        let row = 2 + i;
+                    let view_rows = 16usize;
+                    let scroll = if state.bbs_thread_idx >= view_rows {
+                        state.bbs_thread_idx + 1 - view_rows
+                    } else {
+                        0
+                    };
+                    for (slot, t) in threads.iter().skip(scroll).take(view_rows).enumerate() {
+                        let i = scroll + slot;
+                        let row = 2 + slot;
                         let selected = i == state.bbs_thread_idx;
                         let (fg, bg) = if selected {
                             (Color::Black, Color::Cyan)
@@ -1037,9 +1065,13 @@ mod app {
                 }
                 let input_title = match state.bbs_input_mode {
                     BbsInputMode::NewThreadTitle => "新規スレッドタイトル (ENTERで作成 / ESCで取消)",
-                    _ => "ENTER:開く / N:新規 / D:削除 / F6:自動ON/OFF / F7:1人投稿 / ESC:戻る",
+                    BbsInputMode::SetHandle => "ハンドル名を設定 (最大16文字 / ENTERで保存 / ESCで取消)",
+                    _ => "ENTER:開く / N:新規 / D:削除 / H:名前 / F6:自動 / F7:1人 / ESC:戻る",
                 };
-                let b_col = if state.bbs_input_mode == BbsInputMode::NewThreadTitle {
+                let b_col = if matches!(
+                    state.bbs_input_mode,
+                    BbsInputMode::NewThreadTitle | BbsInputMode::SetHandle
+                ) {
                     Color::Yellow
                 } else if state.bbs_auto_enabled {
                     Color::Green
@@ -1078,7 +1110,7 @@ mod app {
                 let mut lines: Vec<(String, Color)> = Vec::new();
                 if let Some(t) = thread {
                     for p in &t.posts {
-                        let header_color = if p.author == "YOU" {
+                        let header_color = if p.author == state.bbs_handle || p.author == "YOU" {
                             Color::Cyan
                         } else if p.author == "SYSOP" || p.author == "SYSOP見習い" {
                             Color::Yellow
@@ -1106,9 +1138,13 @@ mod app {
 
                 let input_title = match state.bbs_input_mode {
                     BbsInputMode::Reply => "レス投稿 (>>1 で引用可 / ENTERで投稿 / ESCで取消)",
-                    _ => "R/ENTER:レス / F6:自動ON/OFF / F7:今すぐ1人 / PgUp,PgDn / ESC:戻る",
+                    BbsInputMode::SetHandle => "ハンドル名を設定 (最大16文字 / ENTERで保存 / ESCで取消)",
+                    _ => "R/ENTER:レス / H:名前 / F6:自動ON/OFF / F7:1人 / PgUp,PgDn / ESC:戻る",
                 };
-                let b_col = if state.bbs_input_mode == BbsInputMode::Reply {
+                let b_col = if matches!(
+                    state.bbs_input_mode,
+                    BbsInputMode::Reply | BbsInputMode::SetHandle
+                ) {
                     Color::Yellow
                 } else if state.bbs_ai_generating || state.bbs_auto_enabled {
                     Color::Green
@@ -1255,6 +1291,9 @@ mod app {
                         }
                         BbsInputMode::Reply => {
                             input.set_placeholder("レス本文を入力 (>>1 で引用可)...");
+                        }
+                        BbsInputMode::SetHandle => {
+                            input.set_placeholder("ハンドル名を入力 (例: たろう / 98好き)...");
                         }
                         BbsInputMode::None => {}
                     }
@@ -1999,26 +2038,38 @@ mod app {
             return;
         }
 
+        let author = st.bbs_handle.clone();
         match st.bbs_input_mode {
             BbsInputMode::NewThreadTitle => {
                 let board = st.bbs_board_idx;
-                let tid = st.bbs.create_thread(board, val, "YOU", "スレッドを作成しました。");
+                let tid = st.bbs.create_thread(board, val, author, "スレッドを作成しました。");
                 st.persist_bbs();
                 st.bbs_thread_idx = 0;
                 st.bbs_thread_id = Some(tid);
                 st.bbs_view = BbsView::Posts;
                 st.bbs_scroll = 0;
-                st.set_status(format!("スレッド #{tid} を作成しました (R/ENTERでレス / F6でAIレス)"), Color::Green);
+                st.set_status(format!("スレッド #{tid} を作成しました (R:レス / F6:自動 / F7:1人)"), Color::Green);
             }
             BbsInputMode::Reply => {
                 if let Some(tid) = st.bbs_thread_id
                     && let Some(t) = st.bbs.thread_mut(tid)
                 {
-                    let pid = t.add_post("YOU", val);
+                    let pid = t.add_post(author, val);
                     st.persist_bbs();
                     st.bbs_scroll = 0;
-                    st.set_status(format!("#{pid} を投稿しました (F6でAI住人レス)"), Color::Green);
+                    st.set_status(format!("#{pid} を投稿しました (F6:自動 / F7:1人投稿)"), Color::Green);
                 }
+            }
+            BbsInputMode::SetHandle => {
+                let clean: String = val.chars().take(16).collect();
+                let new_handle = if clean.trim().is_empty() {
+                    "YOU".to_string()
+                } else {
+                    clean.trim().to_string()
+                };
+                st.bbs_handle = new_handle.clone();
+                save_setting(BBS_HANDLE_STORAGE_KEY, &new_handle);
+                st.set_status(format!("ハンドル名を「{new_handle}」に変更しました"), Color::Green);
             }
             BbsInputMode::None => {}
         }
@@ -2707,6 +2758,18 @@ mod app {
                 let bias_tid = state.borrow().bbs_thread_id;
                 let in_posts = view == BbsView::Posts;
                 trigger_bbs_persona_action(state, if in_posts { bias_tid } else { None }, true);
+                return;
+            }
+            if key == "h" || key == "H" {
+                ev.prevent_default();
+                let current_handle = {
+                    let mut st = state.borrow_mut();
+                    st.bbs_input_mode = BbsInputMode::SetHandle;
+                    st.set_status("ハンドル名を入力して ENTER で保存 / ESC で取消", Color::Yellow);
+                    render(&st);
+                    st.bbs_handle.clone()
+                };
+                focus_input_with_value(&current_handle);
                 return;
             }
 

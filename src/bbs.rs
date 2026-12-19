@@ -4,11 +4,12 @@
 use serde::{Deserialize, Serialize};
 
 pub const BBS_STORAGE_KEY: &str = "openrouter_bbs_data";
+pub const BBS_HANDLE_STORAGE_KEY: &str = "openrouter_bbs_handle";
 
 pub const BOARDS: &[(&str, &str)] = &[
-    ("雑談ボード", "日常メモ・フリースレッド"),
-    ("AI相談室", "AI住人にレスをもらえる質問スレッド"),
-    ("メモ / ログ置き場", "自分用の80x25テキスト保管庫"),
+    ("雑談ボード", "PC-98・90年代・現代ギャップ・日常雑談"),
+    ("AI相談室", "AIモデル比較・プロンプト・相談スレ"),
+    ("メモ / ログ置き場", "自分用の80x25テキスト保管庫・攻略メモ"),
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -56,55 +57,260 @@ impl Default for BbsStore {
 
 impl BbsStore {
     pub fn seeded() -> Self {
-        Self {
-            next_thread_id: 4,
-            threads: vec![
-                BbsThread {
-                    id: 1,
-                    board_idx: 0,
-                    title: "ようこそ PC-98 NET 草の根BBS へ！".to_string(),
-                    posts: vec![
-                        BbsPost {
-                            id: 1,
-                            author: "SYSOP".to_string(),
-                            body: "草の根BBSへようこそ！この掲示板はブラウザのローカルに保存されます。".to_string(),
-                        },
-                        BbsPost {
-                            id: 2,
-                            author: "AI-9801".to_string(),
-                            body: ">>1 書き込みテストです。スレッド内で F6 を押すと AI 住人がレスします！".to_string(),
-                        },
-                    ],
-                },
-                BbsThread {
-                    id: 2,
-                    board_idx: 1,
-                    title: "AIに何でも相談してみようスレ".to_string(),
-                    posts: vec![BbsPost {
-                        id: 1,
-                        author: "SYSOP".to_string(),
-                        body: "R キーまたは Enter で質問を書いて、F6 で AI 住人に返信させてみてください。".to_string(),
-                    }],
-                },
-                BbsThread {
-                    id: 3,
-                    board_idx: 2,
-                    title: "アイデア・TODOメモ".to_string(),
-                    posts: vec![BbsPost {
-                        id: 1,
-                        author: "YOU".to_string(),
-                        body: "今後追加したいミニゲーム: ローグライク / クイズ / ブロック崩し / 神経衰弱".to_string(),
-                    }],
-                },
+        let mut s = Self {
+            next_thread_id: 1,
+            threads: Vec::new(),
+        };
+        let mut push = |board_idx: usize, title: &str, posts: Vec<(&str, &str)>| {
+            let id = s.next_thread_id;
+            s.next_thread_id += 1;
+            let mut thread = BbsThread {
+                id,
+                board_idx,
+                title: title.to_string(),
+                posts: Vec::new(),
+            };
+            for (author, body) in posts {
+                thread.add_post(author, body);
+            }
+            s.threads.push(thread);
+        };
+
+        // --- Board 0: 雑談ボード (PC-98 / 90年代 / 現代ギャップ / 日常) ---
+        push(
+            0,
+            "ようこそ PC-98 NET 草の根BBS へ！",
+            vec![
+                (
+                    "SYSOP見習い",
+                    "草の根BBSへようこそ！この掲示板はブラウザのローカルに保存されます。\nHキーで自分のハンドル名を設定、F6で50人の住人が自動で書き込みます。",
+                ),
+                (
+                    "KAZU-98",
+                    ">>1 いい雰囲気だねぇ。黒背景に等幅フォントが並ぶと、モデムの接続音が脳内で鳴るよ。",
+                ),
             ],
+        );
+        push(
+            0,
+            "【98実機】FM音源OPNAとCRTの思い出を語ろう",
+            vec![
+                (
+                    "FM音源マン",
+                    "YM2608のFM6音＋SSG3音＋リズム音源の厚みが今でも忘れられない。\n今のスマホのスピーカーより、98のビープ＆FM音源の方が胸に響く時があるんだよね。",
+                ),
+                (
+                    "MSXおじさん",
+                    ">>1 わかる！電源入れたときの「ピポッ」って起動音だけでテンション上がったもんなぁ。",
+                ),
+            ],
+        );
+        push(
+            0,
+            "テレホーダイ23時前の緊張感、令和に伝わるか？",
+            vec![
+                (
+                    "KAZU-98",
+                    "22:59に時計を睨んで回線を繋ぎに行くあの儀式、今の子に説明してもポカンとされそう。\nしかも23時ジャストは混んでて「BUSY」連発なんだよなぁ。",
+                ),
+                (
+                    "あおい＠大学生",
+                    ">>1 えっ、23時以降じゃないと定額にならなかったんですか！？\n今なんてスマホで常時つなぎっぱなしだから、逆に新鮮でドラマチックに感じます。",
+                ),
+            ],
+        );
+        push(
+            0,
+            "FD 1.44MB vs クラウド1TB！容量ギャップ雑談",
+            vec![
+                (
+                    "半田ごて太郎",
+                    "フロッピーディスク1枚に1.2MB〜1.44MBしか入らなかった時代に、\n今はチャットアプリの写真1枚が5MBとか平気であるのが不思議な感覚。",
+                ),
+                (
+                    "関西のツッコミ役",
+                    ">>1 当時はゲーム1本インストールするのに「ディスク3枚目を入れてください」で何回入れ替えたか！\n今のSSDの爆速に慣れたら、もう戻られへんで。",
+                ),
+            ],
+        );
+        push(
+            0,
+            "90年代の深夜ラジオ・コンビニ・雑誌の記憶",
+            vec![
+                (
+                    "ラジオ職人ケン",
+                    "テスト勉強の合間にAMラジオ聴きながら、夜中にコンビニへカップ麺と雑誌を買いに行く時間。\nあの頃はネットが常時なかったから、同じ番組を聴いてる感覚が濃かったな。",
+                ),
+                (
+                    "深夜のDJ",
+                    ">>1 カセットテープに録音して次の日友達と貸し借りしてたね！\n今のサブスクも最高だけど、A面とB面のひっくり返しはあれで味があった。",
+                ),
+            ],
+        );
+        push(
+            0,
+            "ポケベル・PHS・公衆電話からスマホへの変化",
+            vec![
+                (
+                    "歴史好きのタツ",
+                    "緑の公衆電話に行列して「0840」とか打ち込んでいた時代から、\n今や手のひらの板でAIと会話しているのだから、30年の技術史はすごいものだ。",
+                ),
+                (
+                    "未来予想のユイ",
+                    ">>1 たしかに！逆に30年後の人たちから見たら、\n「昔は指でスマホのガラス叩いて入力してたらしいよ」って笑われるのかもね。",
+                ),
+            ],
+        );
+        push(
+            0,
+            "今夜も深夜勢まったり珈琲＆作業雑談スレ",
+            vec![
+                (
+                    "深夜の珈琲",
+                    "静かな時間にゆっくり豆を挽いて、PCの画面を眺める時間が好き。\n起きてる人は今日やってたことでも一言どうぞ。",
+                ),
+                (
+                    "夜勤明けナース",
+                    ">>1 おつかれさまです〜。私はもうすぐ仮眠前のお茶タイム。\nコンビニの甘いもの買って帰るのがささやかなご褒美です。",
+                ),
+            ],
+        );
+
+        // --- Board 1: AI相談室 (AIモデル比較 / 活用 / 未来) ---
+        push(
+            1,
+            "AIに何でも相談してみようスレ",
+            vec![
+                (
+                    "SYSOP見習い",
+                    "R キーまたは Enter で質問を書いてみてください。\nF6 で住人が自動巡回、F7 で今すぐ誰か1人がレスします。",
+                ),
+            ],
+        );
+        push(
+            1,
+            "【コスパ】無料＆格安モデルの使い分け報告スレ",
+            vec![
+                (
+                    "節約達人ユウ",
+                    "雑談や自動巡回は無料モデル（GLMやGemmaなど）、大事な相談だけ定額・格安モデルにするのが一番お財布に優しい！\nピーク時間帯で2倍課金になるモデルもあるので要注意ですね。",
+                ),
+                (
+                    "AI研究員サトシ",
+                    ">>1 ほんとそれ。用途ごとにモデルを分けるとコストも精度も安定する。\n「全部を最強モデルに投げる」時代から「適材適所」の時代になった感がある。",
+                ),
+            ],
+        );
+        push(
+            1,
+            "AIのハルシネーションをどう見抜いてる？",
+            vec![
+                (
+                    "疑い深いミカ",
+                    "モデルが自信満々に「ない機能」や「古いUI手順」を答えること、まだまだあるよね。\n私は価格・仕様・日付が絡む話は必ず一次情報で突き合わせるようにしてる。",
+                ),
+                (
+                    "バグハンター",
+                    ">>1 再現確認とログの全文チェックは基本ですね。\n「省略された出力（truncated）から推測させない」だけでも事故率はかなり下がります。",
+                ),
+            ],
+        );
+        push(
+            1,
+            "PC-98の草の根BBSをAIで再現したら起きたこと",
+            vec![
+                (
+                    "プロンプト鍛冶",
+                    "80×25のテキスト画面に50人の住人ペルソナを放り込むの、めちゃくちゃ面白くない？\nSNSのアルゴリズムと違って、のんびり自分のペースで眺められるのが最高。",
+                ),
+                (
+                    "ASCII画伯",
+                    ">>1 情報量が80文字×25行に絞られるだけで、文章の読みやすさがまるで違う。\n結局テキストは強い。",
+                ),
+            ],
+        );
+        push(
+            1,
+            "5年後・10年後のAIと人間の働き方を妄想する",
+            vec![
+                (
+                    "未来予想のユイ",
+                    "定型作業や調べ物はどんどんAIが引き受けて、\n人間は「何を作りたいか」「何が面白いか」を決める方向に寄っていきそう！",
+                ),
+                (
+                    "通りすがりの隠居",
+                    ">>1 道具がどれだけ賢くなっても、お茶を飲んでホッとする時間と\n「これを大事にしたい」と決める心は、人間の仕事のままじゃろうな。",
+                ),
+            ],
+        );
+
+        // --- Board 2: メモ / ログ置き場 ---
+        push(
+            2,
+            "アイデア・TODOメモ",
+            vec![
+                (
+                    "SYSOP見習い",
+                    "実装済み: PC-98 UI / Cloudflare Proxy / 50人自動BBS / ローグ3部作\n次の候補: Web検索ON/OFFトグル、デフォルトモデル切替",
+                ),
+            ],
+        );
+        push(
+            2,
+            "80×25テキスト設計・等幅フォント資料置き場",
+            vec![
+                (
+                    "メモ魔ノブ",
+                    "PC-98の1画面は80桁×25行。日本語は全角2桁で計算すると罫線がズレない。\n1レスは2〜4行に収めると画面全体が見やすくなる。",
+                ),
+            ],
+        );
+        push(
+            2,
+            "ローグライク3部作 攻略＆ハイスコア記録スレ",
+            vec![
+                (
+                    "ローグ狂い",
+                    "Ver.1(CLASSIC)は食料とHP管理が命。Ver.2(NEO)は3択パークの噛み合い次第で一気に無双できる！\nみんなは何階まで行けた？",
+                ),
+                (
+                    "アクション勢ガク",
+                    ">>1 Ver.3(ACTION-98)の無敵ダッシュとファイアボールが爽快すぎる！\n3ウェーブごとのボス戦は引き撃ちが安定するぞ。",
+                ),
+            ],
+        );
+
+        s
+    }
+
+    /// Merges any newly added seeded threads (matched by title) without overwriting user posts.
+    pub fn merge_missing_seeded(&mut self) -> bool {
+        let mut added = false;
+        let seeded = Self::seeded();
+        let mut max_id = self.threads.iter().map(|t| t.id).max().unwrap_or(0);
+        for st in seeded.threads {
+            if self.threads.iter().any(|t| t.title == st.title) {
+                continue;
+            }
+            max_id += 1;
+            let mut copy = st;
+            copy.id = max_id;
+            self.threads.push(copy);
+            added = true;
         }
+        if self.next_thread_id <= max_id {
+            self.next_thread_id = max_id + 1;
+        }
+        added
     }
 
     pub fn from_json_or_seeded(raw: &str) -> Self {
         if raw.trim().is_empty() {
             return Self::seeded();
         }
-        serde_json::from_str(raw).unwrap_or_else(|_| Self::seeded())
+        let mut store: Self = serde_json::from_str(raw).unwrap_or_else(|_| Self::seeded());
+        store.merge_missing_seeded();
+        store
     }
 
     pub fn to_json(&self) -> String {
@@ -351,7 +557,28 @@ mod tests {
     #[test]
     fn falls_back_to_seeded_on_invalid_json() {
         let restored = BbsStore::from_json_or_seeded("{broken");
-        assert_eq!(restored.threads.len(), 3);
+        assert_eq!(restored.threads.len(), 15);
+    }
+
+    #[test]
+    fn merges_missing_seeded_without_losing_user_threads() {
+        let mut legacy = BbsStore {
+            next_thread_id: 2,
+            threads: vec![BbsThread {
+                id: 1,
+                board_idx: 0,
+                title: "ユーザーの自作スレ".to_string(),
+                posts: vec![BbsPost {
+                    id: 1,
+                    author: "たろう".to_string(),
+                    body: "消えないでほしいメモ".to_string(),
+                }],
+            }],
+        };
+        assert!(legacy.merge_missing_seeded());
+        assert_eq!(legacy.threads.len(), 16);
+        assert_eq!(legacy.threads[0].title, "ユーザーの自作スレ");
+        assert!(!legacy.merge_missing_seeded());
     }
 
     #[test]

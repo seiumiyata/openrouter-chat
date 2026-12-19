@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pc98-openrouter-v9';
+const CACHE_NAME = 'pc98-openrouter-v10';
 const SHELL_ASSETS = [
   './',
   './index.html',
