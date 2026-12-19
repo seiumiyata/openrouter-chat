@@ -169,6 +169,7 @@ mod app {
         bbs_auto_model_idx: usize,
         bbs_auto_rng: u64,
         bbs_auto_last_note: String,
+        bbs_burst_remaining: u32,
         bbs_handle: String,
         // Games state
         game_mode: GameMode,
@@ -284,6 +285,7 @@ mod app {
                 bbs_auto_model_idx: 0,
                 bbs_auto_rng: (js_sys::Date::now() as u64) ^ 0xA5A5_5A5A_1357_2468,
                 bbs_auto_last_note: String::new(),
+                bbs_burst_remaining: 0,
                 bbs_handle: {
                     let h = load_setting(BBS_HANDLE_STORAGE_KEY);
                     if h.trim().is_empty() { "YOU".to_string() } else { h.trim().to_string() }
@@ -1008,10 +1010,12 @@ mod app {
                 };
                 let auto_col = if state.bbs_auto_enabled { Color::Yellow } else { Color::Cyan };
                 buf.put_field(16, 4, 72, &auto_line, auto_col, Color::Black);
-                let note = if state.bbs_auto_last_note.is_empty() {
-                    "操作: H:名前変更 / F6:自動ON/OFF / F7:今すぐ1人投稿".to_string()
+                let note = if state.bbs_burst_remaining > 0 {
+                    format!("一括投稿中 [残り {} 件] — {}", state.bbs_burst_remaining, state.bbs_auto_last_note)
+                } else if state.bbs_auto_last_note.is_empty() {
+                    "操作: H:名前 / F6:自動ON/OFF / F7:1件 / F8:一気に10件追加".to_string()
                 } else {
-                    format!("最新: {}", state.bbs_auto_last_note)
+                    format!("最新: {}  (F8:+10件)", state.bbs_auto_last_note)
                 };
                 buf.put_field(18, 4, 72, &note, Color::DimWhite, Color::Black);
                 if state.bbs_input_mode == BbsInputMode::SetHandle {
@@ -2315,7 +2319,23 @@ mod app {
             if posted && !is_manual {
                 st.bbs_auto_session_posts = st.bbs_auto_session_posts.saturating_add(1);
             }
-            st.bbs_auto_next_ms = schedule_next_auto_ms(&mut st.bbs_auto_rng, !posted);
+            if st.bbs_burst_remaining > 0 {
+                st.bbs_burst_remaining = st.bbs_burst_remaining.saturating_sub(1);
+                if st.bbs_burst_remaining > 0 {
+                    st.bbs_auto_next_ms = if posted { 350.0 } else { 1_500.0 };
+                    let rem = st.bbs_burst_remaining;
+                    if posted {
+                        st.set_status(format!("F8 一括投稿中 [残り {rem} 件]"), Color::Yellow);
+                    }
+                } else {
+                    st.bbs_auto_next_ms = schedule_next_auto_ms(&mut st.bbs_auto_rng, !posted);
+                    if posted {
+                        st.set_status("F8 一括投稿 (10件) が完了しました！", Color::Green);
+                    }
+                }
+            } else {
+                st.bbs_auto_next_ms = schedule_next_auto_ms(&mut st.bbs_auto_rng, !posted);
+            }
             render(&st);
         });
     }
@@ -2790,6 +2810,23 @@ mod app {
                 let bias_tid = state.borrow().bbs_thread_id;
                 let in_posts = view == BbsView::Posts;
                 trigger_bbs_persona_action(state, if in_posts { bias_tid } else { None }, true);
+                return;
+            }
+            if key == "F8" {
+                ev.prevent_default();
+                let (should_fire_now, bias_tid) = {
+                    let mut st = state.borrow_mut();
+                    st.bbs_burst_remaining = (st.bbs_burst_remaining + 10).min(30);
+                    let rem = st.bbs_burst_remaining;
+                    st.set_status(format!("F8 一括投稿スタート！ (残り {rem} 件 / 無料モデル自動切替)"), Color::Yellow);
+                    render(&st);
+                    let busy = st.bbs_ai_generating;
+                    let tid = if view == BbsView::Posts { st.bbs_thread_id } else { None };
+                    (!busy, tid)
+                };
+                if should_fire_now {
+                    trigger_bbs_persona_action(state, bias_tid, true);
+                }
                 return;
             }
             if key == "h" || key == "H" {
@@ -3407,7 +3444,10 @@ mod app {
                             save_setting(EXILE_98_BEST_STORAGE, &s.exile_98.best_wave.to_string());
                         }
                         draw_canvas(&s);
-                    } else if s.screen == ScreenId::Bbs && s.bbs_auto_enabled && !s.bbs_ai_generating {
+                    } else if s.screen == ScreenId::Bbs
+                        && !s.bbs_ai_generating
+                        && (s.bbs_auto_enabled || s.bbs_burst_remaining > 0)
+                    {
                         let prev_sec = (s.bbs_auto_next_ms / 1000.0).ceil().max(0.0) as u32;
                         s.bbs_auto_next_ms -= dt * 1000.0;
                         let cur_sec = (s.bbs_auto_next_ms / 1000.0).ceil().max(0.0) as u32;
@@ -3418,7 +3458,7 @@ mod app {
                                 None
                             };
                             fire_bbs_auto = Some(bias);
-                        } else if cur_sec != prev_sec {
+                        } else if s.bbs_auto_enabled && cur_sec != prev_sec {
                             render(&s);
                         }
                     }
