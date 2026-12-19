@@ -29,6 +29,8 @@ mod app {
     const OPENROUTER_MODELS_URL: &str = "https://openrouter.ai/api/v1/models";
 
     const KEY_STORAGE: &str = "openrouter_api_key";
+    const PROXY_URL_STORAGE: &str = "openrouter_proxy_url";
+    const PROXY_TOKEN_STORAGE: &str = "openrouter_proxy_token";
     const MODEL_STORAGE: &str = "openrouter_model";
     const SYSTEM_STORAGE: &str = "openrouter_system_prompt";
     const HISTORY_STORAGE: &str = "openrouter_chat_history";
@@ -38,12 +40,14 @@ mod app {
         ("1. AI CHAT", "OpenRouter LLM 対話ターミナル", ScreenId::Chat),
         ("2. BBS", "草の根掲示板 (Phase 2 予定)", ScreenId::Bbs),
         ("3. GAMES", "ミニゲーム広場 (Phase 3 予定)", ScreenId::Games),
-        ("4. SETUP / MODELS", "APIキー・モデル取得・設定", ScreenId::Settings),
+        ("4. SETUP / MODELS", "Proxy・APIキー・モデル設定", ScreenId::Settings),
         ("5. HELP", "操作ガイド・キーボード一覧", ScreenId::Help),
     ];
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum SettingsField {
+        ProxyUrl,
+        ProxyToken,
         ApiKey,
         FetchModels,
         Filter,
@@ -55,6 +59,8 @@ mod app {
     }
 
     const SETTINGS_FIELDS: &[SettingsField] = &[
+        SettingsField::ProxyUrl,
+        SettingsField::ProxyToken,
         SettingsField::ApiKey,
         SettingsField::FetchModels,
         SettingsField::Filter,
@@ -68,6 +74,8 @@ mod app {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum EditTarget {
         None,
+        ProxyUrl,
+        ProxyToken,
         ApiKey,
         Search,
         ModelId,
@@ -78,6 +86,8 @@ mod app {
         screen: ScreenId,
         menu_idx: usize,
         // Settings & model state
+        proxy_url: String,
+        proxy_token: String,
         api_key: String,
         model: String,
         system_prompt: String,
@@ -101,6 +111,8 @@ mod app {
 
     impl AppState {
         fn new() -> Self {
+            let proxy_url = load_setting(PROXY_URL_STORAGE);
+            let proxy_token = load_setting(PROXY_TOKEN_STORAGE);
             let api_key = load_setting(KEY_STORAGE);
             let saved_model = load_setting(MODEL_STORAGE);
             let model = if saved_model.trim().is_empty() {
@@ -121,9 +133,10 @@ mod app {
             let history: Vec<Message> = serde_json::from_str(&load_setting(HISTORY_STORAGE))
                 .unwrap_or_default();
 
-            let (status_msg, status_color) = if api_key.trim().is_empty() {
+            let ready = !proxy_url.trim().is_empty() || !api_key.trim().is_empty();
+            let (status_msg, status_color) = if !ready {
                 (
-                    "READY | APIキー未設定: [4] または [F4] SETUP で入力してください".to_string(),
+                    "READY | Proxy URL または APIキーを [4] SETUP で設定してください".to_string(),
                     Color::Yellow,
                 )
             } else {
@@ -136,6 +149,8 @@ mod app {
             Self {
                 screen: ScreenId::Menu,
                 menu_idx: 0,
+                proxy_url,
+                proxy_token,
                 api_key,
                 model,
                 system_prompt,
@@ -154,6 +169,14 @@ mod app {
                 status_msg,
                 status_color,
             }
+        }
+
+        fn is_proxy_mode(&self) -> bool {
+            !self.proxy_url.trim().is_empty()
+        }
+
+        fn normalized_proxy_base(&self) -> String {
+            self.proxy_url.trim().trim_end_matches('/').to_string()
         }
 
         fn filtered_models(&self) -> Vec<ModelInfo> {
@@ -316,7 +339,9 @@ mod app {
             ScreenId::Settings => "CONF",
             ScreenId::Help => "HELP",
         };
-        let key_badge = if state.api_key.trim().is_empty() {
+        let key_badge = if state.is_proxy_mode() {
+            "PROXY "
+        } else if state.api_key.trim().is_empty() {
             "KEY:--"
         } else {
             "KEY:OK"
@@ -328,7 +353,9 @@ mod app {
         let right = format!("{key_badge} [{net_badge}] ");
         buf.put_str(0, 0, &left, Color::White, Color::DarkBlue);
         let r_col = 80usize.saturating_sub(right.len());
-        let net_color = if state.api_key.trim().is_empty() {
+        let net_color = if state.is_proxy_mode() {
+            Color::Green
+        } else if state.api_key.trim().is_empty() {
             Color::Yellow
         } else {
             Color::Cyan
@@ -494,33 +521,67 @@ mod app {
         draw_row(
             buf,
             2,
-            is_sel(SettingsField::ApiKey),
-            "1. API KEY",
-            &mask_api_key(&state.api_key),
-            if state.api_key.trim().is_empty() {
-                Color::Red
+            is_sel(SettingsField::ProxyUrl),
+            "1. PROXY URL",
+            if state.is_proxy_mode() {
+                state.proxy_url.as_str()
             } else {
+                "(未設定 / Cloudflare Workers推奨)"
+            },
+            if state.is_proxy_mode() {
                 Color::Green
+            } else {
+                Color::DimWhite
+            },
+        );
+        draw_row(
+            buf,
+            3,
+            is_sel(SettingsField::ProxyToken),
+            "2. PROXY TOKEN",
+            if state.proxy_token.trim().is_empty() {
+                "(任意 / 未設定)"
+            } else {
+                "******** (設定済)"
+            },
+            Color::White,
+        );
+        draw_row(
+            buf,
+            4,
+            is_sel(SettingsField::ApiKey),
+            "3. API KEY",
+            &if state.is_proxy_mode() {
+                format!("{} (Proxy優先)", mask_api_key(&state.api_key))
+            } else {
+                mask_api_key(&state.api_key)
+            },
+            if state.is_proxy_mode() || !state.api_key.trim().is_empty() {
+                Color::Green
+            } else {
+                Color::Red
             },
         );
         let fetch_label = if state.is_fetching_models {
             "取得中... しばらくお待ちください"
+        } else if state.is_proxy_mode() {
+            "[ENTER] Proxy 経由でモデル一覧を取得"
         } else {
-            "[ENTER] OpenRouter API から最新一覧を取得"
+            "[ENTER] OpenRouter API から一覧を取得"
         };
         draw_row(
             buf,
-            3,
+            5,
             is_sel(SettingsField::FetchModels),
-            "2. FETCH MODELS",
+            "4. FETCH MODELS",
             fetch_label,
             Color::Cyan,
         );
         draw_row(
             buf,
-            4,
+            6,
             is_sel(SettingsField::Filter),
-            "3. FILTER",
+            "5. FILTER",
             &format!("< {} > ({}件)", state.filter_label(), filtered.len()),
             Color::White,
         );
@@ -531,18 +592,18 @@ mod app {
         };
         draw_row(
             buf,
-            5,
+            7,
             is_sel(SettingsField::Search),
-            "4. SEARCH",
+            "6. SEARCH",
             search_disp,
             Color::White,
         );
 
-        // Model listbox header
+        // Model listbox header (rows 8..=14 => 5 visible model rows)
         let list_title = if state.in_model_list {
-            "5. MODEL LIST [選択中: ↑↓+ENTER / ESCで戻る]"
+            "7. MODEL LIST [選択中: ↑↓+ENTER / ESCで戻る]"
         } else {
-            "5. MODEL LIST [ENTERで一覧に入る]"
+            "7. MODEL LIST [ENTERで一覧に入る]"
         };
         let list_border = if state.in_model_list {
             Color::Yellow
@@ -552,9 +613,9 @@ mod app {
             Color::DimWhite
         };
         buf.draw_box(
-            6,
-            2,
             8,
+            2,
+            7,
             76,
             Some(list_title),
             list_border,
@@ -562,9 +623,9 @@ mod app {
             Color::Black,
         );
 
-        let visible_h = 6; // rows 7..=12
+        let visible_h = 5; // rows 9..=13
         if filtered.is_empty() {
-            buf.put_field(7, 4, 72, "(一致するモデルがありません)", Color::DimWhite, Color::Black);
+            buf.put_field(9, 4, 72, "(一致するモデルがありません)", Color::DimWhite, Color::Black);
         } else {
             let start = state.model_list_scroll.min(filtered.len().saturating_sub(1));
             for i in 0..visible_h {
@@ -573,7 +634,7 @@ mod app {
                     break;
                 }
                 let m = &filtered[idx];
-                let row = 7 + i;
+                let row = 9 + i;
                 let active = m.id == state.model;
                 let cursor = state.in_model_list && idx == state.model_list_idx;
                 let (fg, bg) = if cursor {
@@ -594,7 +655,7 @@ mod app {
             buf,
             15,
             is_sel(SettingsField::ModelId),
-            "6. MODEL ID",
+            "8. MODEL ID",
             &state.model,
             Color::Green,
         );
@@ -607,7 +668,7 @@ mod app {
             buf,
             16,
             is_sel(SettingsField::SystemPrompt),
-            "7. SYSTEM PROMPT",
+            "9. SYSTEM PROMPT",
             sys_disp,
             Color::White,
         );
@@ -615,14 +676,16 @@ mod app {
             buf,
             17,
             is_sel(SettingsField::ClearChat),
-            "8. CLEAR HISTORY",
+            "10. CLEAR LOG",
             "[ENTER] 保存済みチャット履歴を消去",
             Color::Red,
         );
 
         let edit_title = match state.edit_target {
             EditTarget::None => "INPUT (項目を選び ENTER で編集 / ↑↓で移動)",
-            EditTarget::ApiKey => "API KEY 入力 (ENTERで保存 / ESCでキャンセル)",
+            EditTarget::ProxyUrl => "PROXY URL 入力 (空で直接モード / ENTERで保存)",
+            EditTarget::ProxyToken => "PROXY TOKEN 入力 (任意 / ENTERで保存)",
+            EditTarget::ApiKey => "API KEY 入力 (空で消去 / ENTERで保存)",
             EditTarget::Search => "検索キーワード入力 (ENTERで適用 / ESCでキャンセル)",
             EditTarget::ModelId => "MODEL ID 直接入力 (ENTERで保存 / ESCでキャンセル)",
             EditTarget::SystemPrompt => "SYSTEM PROMPT 入力 (ENTERで保存 / ESCでキャンセル)",
@@ -754,7 +817,7 @@ mod app {
             ("  ↑/↓ / PgUp/PgDn", "会話履歴をスクロール", Color::White),
             ("  F6 / Ctrl+L", "会話履歴をクリア", Color::White),
             ("", "", Color::White),
-            ("APIキーについて: ブラウザの localStorage のみに保存されます。", "", Color::Green),
+            ("APIキー保護: Cloudflare Workers Proxy利用時はブラウザ保存不要。", "", Color::Green),
         ];
         for (i, (k, v, col)) in rows.iter().enumerate() {
             if v.is_empty() {
@@ -782,9 +845,17 @@ mod app {
                 ScreenId::Settings => {
                     input.set_disabled(false);
                     match state.edit_target {
+                        EditTarget::ProxyUrl => {
+                            input.set_type("text");
+                            input.set_placeholder("https://openrouter-chat-proxy.xxx.workers.dev");
+                        }
+                        EditTarget::ProxyToken => {
+                            input.set_type("password");
+                            input.set_placeholder("APP_ACCESS_TOKEN (任意)");
+                        }
                         EditTarget::ApiKey => {
                             input.set_type("password");
-                            input.set_placeholder("sk-or-v1-...");
+                            input.set_placeholder("sk-or-v1-... (空で消去)");
                         }
                         EditTarget::Search => {
                             input.set_type("text");
@@ -860,22 +931,38 @@ mod app {
         }
     }
 
-    async fn fetch_openrouter_models(api_key: Option<String>) -> Result<Vec<ModelInfo>, String> {
+    async fn fetch_openrouter_models(
+        proxy_base: Option<String>,
+        proxy_token: Option<String>,
+        api_key: Option<String>,
+    ) -> Result<Vec<ModelInfo>, String> {
         let headers = Headers::new().map_err(|e| format!("{e:?}"))?;
-        if let Some(key) = api_key
-            && !key.trim().is_empty()
-        {
-            headers
-                .set("Authorization", &format!("Bearer {}", key.trim()))
-                .map_err(|e| format!("{e:?}"))?;
-        }
+        let url = if let Some(base) = proxy_base {
+            if let Some(tok) = proxy_token
+                && !tok.trim().is_empty()
+            {
+                headers
+                    .set("X-App-Token", tok.trim())
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            format!("{base}/api/models")
+        } else {
+            if let Some(key) = api_key
+                && !key.trim().is_empty()
+            {
+                headers
+                    .set("Authorization", &format!("Bearer {}", key.trim()))
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            OPENROUTER_MODELS_URL.to_string()
+        };
 
         let opts = RequestInit::new();
         opts.set_method("GET");
         opts.set_mode(RequestMode::Cors);
         opts.set_headers(&headers);
 
-        let request = Request::new_with_str_and_init(OPENROUTER_MODELS_URL, &opts)
+        let request = Request::new_with_str_and_init(&url, &opts)
             .map_err(|e| format!("{e:?}"))?;
 
         let resp_val = JsFuture::from(window().fetch_with_request(&request))
@@ -900,6 +987,8 @@ mod app {
     }
 
     async fn stream_openrouter(
+        proxy_base: Option<String>,
+        proxy_token: Option<String>,
         api_key: String,
         model: String,
         messages: Vec<Message>,
@@ -909,15 +998,28 @@ mod app {
         headers
             .set("Content-Type", "application/json")
             .map_err(|e| format!("{e:?}"))?;
-        headers
-            .set("Authorization", &format!("Bearer {api_key}"))
-            .map_err(|e| format!("{e:?}"))?;
-        headers
-            .set("HTTP-Referer", "https://github.com/seiumiyata/openrouter-chat")
-            .map_err(|e| format!("{e:?}"))?;
-        headers
-            .set("X-Title", "openrouter-chat-pc98-wasm")
-            .map_err(|e| format!("{e:?}"))?;
+
+        let url = if let Some(base) = proxy_base {
+            if let Some(tok) = proxy_token
+                && !tok.trim().is_empty()
+            {
+                headers
+                    .set("X-App-Token", tok.trim())
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            format!("{base}/api/chat")
+        } else {
+            headers
+                .set("Authorization", &format!("Bearer {api_key}"))
+                .map_err(|e| format!("{e:?}"))?;
+            headers
+                .set("HTTP-Referer", "https://github.com/seiumiyata/openrouter-chat")
+                .map_err(|e| format!("{e:?}"))?;
+            headers
+                .set("X-Title", "openrouter-chat-pc98-wasm")
+                .map_err(|e| format!("{e:?}"))?;
+            OPENROUTER_CHAT_URL.to_string()
+        };
 
         let body_struct = ChatRequest {
             model: &model,
@@ -932,7 +1034,7 @@ mod app {
         opts.set_headers(&headers);
         opts.set_body(&JsValue::from_str(&body_json));
 
-        let request = Request::new_with_str_and_init(OPENROUTER_CHAT_URL, &opts)
+        let request = Request::new_with_str_and_init(&url, &opts)
             .map_err(|e| format!("{e:?}"))?;
 
         let resp_val = JsFuture::from(window().fetch_with_request(&request))
@@ -1040,8 +1142,10 @@ mod app {
                     st.set_status("MENU | ↑↓/1-5/ENTER で選択", Color::Green);
                 }
                 ScreenId::Chat => {
-                    if st.api_key.trim().is_empty() {
-                        st.set_status("APIキー未設定です。F4 (SETUP) から入力してください。", Color::Yellow);
+                    if !st.is_proxy_mode() && st.api_key.trim().is_empty() {
+                        st.set_status("Proxy URL または APIキーを F4 (SETUP) で設定してください。", Color::Yellow);
+                    } else if st.is_proxy_mode() {
+                        st.set_status("CHAT [PROXY] | ENTER:送信 / PgUp,PgDn:スクロール / F6:履歴消去", Color::Green);
                     } else {
                         st.set_status("CHAT | ENTER:送信 / PgUp,PgDn:スクロール / F6:履歴消去", Color::Green);
                     }
@@ -1073,21 +1177,36 @@ mod app {
     }
 
     fn trigger_fetch_models(state: &Rc<RefCell<AppState>>) {
-        let api_key_opt = {
+        let (proxy_base, proxy_token, api_key_opt) = {
             let mut st = state.borrow_mut();
             if st.is_fetching_models {
                 return;
             }
             st.is_fetching_models = true;
-            st.set_status("OpenRouter API からモデル一覧を取得中...", Color::Yellow);
+            if st.is_proxy_mode() {
+                st.set_status("Proxy 経由でモデル一覧を取得中...", Color::Yellow);
+            } else {
+                st.set_status("OpenRouter API からモデル一覧を取得中...", Color::Yellow);
+            }
             render(&st);
+            let base = if st.is_proxy_mode() {
+                Some(st.normalized_proxy_base())
+            } else {
+                None
+            };
+            let tok = if st.proxy_token.trim().is_empty() {
+                None
+            } else {
+                Some(st.proxy_token.trim().to_string())
+            };
             let k = st.api_key.trim().to_string();
-            if k.is_empty() { None } else { Some(k) }
+            let k_opt = if k.is_empty() { None } else { Some(k) };
+            (base, tok, k_opt)
         };
 
         let state_done = Rc::clone(state);
         spawn_local(async move {
-            let result = fetch_openrouter_models(api_key_opt).await;
+            let result = fetch_openrouter_models(proxy_base, proxy_token, api_key_opt).await;
             let mut st = state_done.borrow_mut();
             st.is_fetching_models = false;
             match result {
@@ -1118,13 +1237,13 @@ mod app {
             return;
         }
 
-        let (api_key, model, snapshot) = {
+        let (proxy_base, proxy_token, api_key, model, snapshot) = {
             let mut st = state.borrow_mut();
             if st.is_streaming {
                 return;
             }
-            if st.api_key.trim().is_empty() {
-                st.set_status("APIキーが未設定です。F4 (SETUP) で設定してください。", Color::Red);
+            if !st.is_proxy_mode() && st.api_key.trim().is_empty() {
+                st.set_status("Proxy URL または APIキーを F4 (SETUP) で設定してください。", Color::Red);
                 render(&st);
                 return;
             }
@@ -1148,12 +1267,30 @@ mod app {
             st.set_status(format!("生成中 ({model})..."), Color::Yellow);
             render(&st);
 
-            (st.api_key.trim().to_string(), model, snapshot)
+            let base = if st.is_proxy_mode() {
+                Some(st.normalized_proxy_base())
+            } else {
+                None
+            };
+            let tok = if st.proxy_token.trim().is_empty() {
+                None
+            } else {
+                Some(st.proxy_token.trim().to_string())
+            };
+            (base, tok, st.api_key.trim().to_string(), model, snapshot)
         };
 
         let state_done = Rc::clone(state);
         spawn_local(async move {
-            let result = stream_openrouter(api_key, model, snapshot, Rc::clone(&state_done)).await;
+            let result = stream_openrouter(
+                proxy_base,
+                proxy_token,
+                api_key,
+                model,
+                snapshot,
+                Rc::clone(&state_done),
+            )
+            .await;
             let mut st = state_done.borrow_mut();
             st.is_streaming = false;
             match result {
@@ -1196,10 +1333,32 @@ mod app {
         let val = input.value();
         let mut st = state.borrow_mut();
         match st.edit_target {
+            EditTarget::ProxyUrl => {
+                st.proxy_url = val.trim().trim_end_matches('/').to_string();
+                save_setting(PROXY_URL_STORAGE, &st.proxy_url);
+                if st.proxy_url.is_empty() {
+                    st.set_status("Proxy URL をクリアしました (直接APIキーモード)", Color::Green);
+                } else {
+                    st.set_status("Proxy URL を保存しました (ブラウザAPIキー不要)", Color::Green);
+                }
+            }
+            EditTarget::ProxyToken => {
+                st.proxy_token = val.trim().to_string();
+                save_setting(PROXY_TOKEN_STORAGE, &st.proxy_token);
+                if st.proxy_token.is_empty() {
+                    st.set_status("Proxy Token をクリアしました", Color::Green);
+                } else {
+                    st.set_status("Proxy Token を保存しました", Color::Green);
+                }
+            }
             EditTarget::ApiKey => {
                 st.api_key = val.trim().to_string();
                 save_setting(KEY_STORAGE, &st.api_key);
-                st.set_status("APIキーをブラウザに保存しました", Color::Green);
+                if st.api_key.is_empty() {
+                    st.set_status("APIキーをブラウザから消去しました", Color::Green);
+                } else {
+                    st.set_status("APIキーをブラウザに保存しました", Color::Green);
+                }
             }
             EditTarget::Search => {
                 st.search_query = val;
@@ -1235,11 +1394,31 @@ mod app {
     fn activate_settings_field(state: &Rc<RefCell<AppState>>) {
         let field = SETTINGS_FIELDS[state.borrow().settings_idx];
         match field {
+            SettingsField::ProxyUrl => {
+                let val = {
+                    let mut st = state.borrow_mut();
+                    st.edit_target = EditTarget::ProxyUrl;
+                    st.set_status("Cloudflare Workers の URL を入力して ENTER / ESC でキャンセル", Color::Yellow);
+                    render(&st);
+                    st.proxy_url.clone()
+                };
+                focus_input_with_value(&val);
+            }
+            SettingsField::ProxyToken => {
+                let val = {
+                    let mut st = state.borrow_mut();
+                    st.edit_target = EditTarget::ProxyToken;
+                    st.set_status("APP_ACCESS_TOKEN を入力して ENTER (任意) / ESC でキャンセル", Color::Yellow);
+                    render(&st);
+                    st.proxy_token.clone()
+                };
+                focus_input_with_value(&val);
+            }
             SettingsField::ApiKey => {
                 let val = {
                     let mut st = state.borrow_mut();
                     st.edit_target = EditTarget::ApiKey;
-                    st.set_status("APIキーを入力して ENTER で保存 / ESC でキャンセル", Color::Yellow);
+                    st.set_status("APIキーを入力して ENTER (空で消去) / ESC でキャンセル", Color::Yellow);
                     render(&st);
                     st.api_key.clone()
                 };
@@ -1269,7 +1448,7 @@ mod app {
             SettingsField::ModelList => {
                 let mut st = state.borrow_mut();
                 if st.filtered_models().is_empty() {
-                    st.set_status("モデル一覧が空です。「2. FETCH MODELS」を実行してください。", Color::Yellow);
+                    st.set_status("モデル一覧が空です。「4. FETCH MODELS」を実行してください。", Color::Yellow);
                 } else {
                     st.in_model_list = true;
                     st.set_status("モデル選択中: ↑↓/PgUp/PgDn で移動 / ENTERで決定 / ESCで戻る", Color::Cyan);
@@ -1437,8 +1616,8 @@ mod app {
                         let len = st.filtered_models().len();
                         if st.model_list_idx + 1 < len {
                             st.model_list_idx += 1;
-                            if st.model_list_idx >= st.model_list_scroll + 6 {
-                                st.model_list_scroll = st.model_list_idx + 1 - 6;
+                            if st.model_list_idx >= st.model_list_scroll + 5 {
+                                st.model_list_scroll = st.model_list_idx + 1 - 5;
                             }
                         }
                         render(&st);
@@ -1446,8 +1625,8 @@ mod app {
                     "PageUp" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        st.model_list_idx = st.model_list_idx.saturating_sub(6);
-                        st.model_list_scroll = st.model_list_scroll.saturating_sub(6);
+                        st.model_list_idx = st.model_list_idx.saturating_sub(5);
+                        st.model_list_scroll = st.model_list_scroll.saturating_sub(5);
                         render(&st);
                     }
                     "PageDown" => {
@@ -1455,9 +1634,9 @@ mod app {
                         let mut st = state.borrow_mut();
                         let len = st.filtered_models().len();
                         if len > 0 {
-                            st.model_list_idx = (st.model_list_idx + 6).min(len - 1);
-                            if st.model_list_idx >= st.model_list_scroll + 6 {
-                                st.model_list_scroll = st.model_list_idx + 1 - 6;
+                            st.model_list_idx = (st.model_list_idx + 5).min(len - 1);
+                            if st.model_list_idx >= st.model_list_scroll + 5 {
+                                st.model_list_scroll = st.model_list_idx + 1 - 5;
                             }
                         }
                         render(&st);

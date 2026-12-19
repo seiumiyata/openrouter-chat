@@ -1,0 +1,14 @@
+name = "openrouter-chat-proxy"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# 本番環境では必要に応じて自分のドメインを追加してください。
+# カンマ区切りで複数指定可能です。
+[vars]
+ALLOWED_ORIGINS = "https://seiumiyata.github.io,http://localhost:8080,http://127.0.0.1:8080"
+
+# OPENROUTER_API_KEY はここには書かず、以下のコマンドで Secret として登録します:
+#   npx wrangler secret put OPENROUTER_API_KEY
+#
+# 簡易アクセス制御（任意）を使う場合:
+#   npx wrangler secret put APP_ACCESS_TOKEN
