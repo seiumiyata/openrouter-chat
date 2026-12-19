@@ -1,3 +1,4 @@
+mod bbs;
 mod client;
 mod screen;
 
@@ -6,6 +7,7 @@ fn main() {}
 
 #[cfg(target_arch = "wasm32")]
 mod app {
+    use crate::bbs::{BBS_STORAGE_KEY, BOARDS, BbsStore};
     use crate::client::{
         ChatRequest, FREE_ROUTER_ID, MUSE_SPARK_CONTRIBUTOR_ID, Message, ModelFilter, ModelInfo,
         ModelsResponse, SseEvent, filter_models, parse_sse_line,
@@ -38,11 +40,25 @@ mod app {
 
     const MENU_ITEMS: &[(&str, &str, ScreenId)] = &[
         ("1. AI CHAT", "OpenRouter LLM 対話ターミナル", ScreenId::Chat),
-        ("2. BBS", "草の根掲示板 (Phase 2 予定)", ScreenId::Bbs),
+        ("2. BBS", "草の根掲示板 (ローカル保存 / AIレス)", ScreenId::Bbs),
         ("3. GAMES", "ミニゲーム広場 (Phase 3 予定)", ScreenId::Games),
         ("4. SETUP / MODELS", "Proxy・APIキー・モデル設定", ScreenId::Settings),
         ("5. HELP", "操作ガイド・キーボード一覧", ScreenId::Help),
     ];
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum BbsView {
+        Boards,
+        Threads,
+        Posts,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum BbsInputMode {
+        None,
+        NewThreadTitle,
+        Reply,
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum SettingsField {
@@ -104,6 +120,15 @@ mod app {
         history: Vec<Message>,
         chat_scroll: usize, // lines scrolled up from bottom
         is_streaming: bool,
+        // BBS state (Phase 2)
+        bbs: BbsStore,
+        bbs_view: BbsView,
+        bbs_board_idx: usize,
+        bbs_thread_idx: usize,
+        bbs_thread_id: Option<u32>,
+        bbs_scroll: usize,
+        bbs_input_mode: BbsInputMode,
+        bbs_ai_generating: bool,
         // Status line
         status_msg: String,
         status_color: Color,
@@ -132,6 +157,7 @@ mod app {
 
             let history: Vec<Message> = serde_json::from_str(&load_setting(HISTORY_STORAGE))
                 .unwrap_or_default();
+            let bbs = BbsStore::from_json_or_seeded(&load_setting(BBS_STORAGE_KEY));
 
             let ready = !proxy_url.trim().is_empty() || !api_key.trim().is_empty();
             let (status_msg, status_color) = if !ready {
@@ -166,9 +192,21 @@ mod app {
                 history,
                 chat_scroll: 0,
                 is_streaming: false,
+                bbs,
+                bbs_view: BbsView::Boards,
+                bbs_board_idx: 0,
+                bbs_thread_idx: 0,
+                bbs_thread_id: None,
+                bbs_scroll: 0,
+                bbs_input_mode: BbsInputMode::None,
+                bbs_ai_generating: false,
                 status_msg,
                 status_color,
             }
+        }
+
+        fn persist_bbs(&self) {
+            save_setting(BBS_STORAGE_KEY, &self.bbs.to_json());
         }
 
         fn is_proxy_mode(&self) -> bool {
@@ -708,41 +746,179 @@ mod app {
         buf.put_str(21, 2, ">", Color::Yellow, Color::Black);
     }
 
-    fn render_bbs(buf: &mut TextBuffer) {
-        buf.draw_box(
-            1,
-            0,
-            21,
-            80,
-            Some("BBS - 草の根掲示板 (PHASE 2 準備中)"),
-            Color::Blue,
-            Color::Cyan,
-            Color::Black,
-        );
-        buf.put_str(
-            3,
-            4,
-            "ローカル完結型・草の根BBSを Phase 2 で実装予定です。",
-            Color::Yellow,
-            Color::Black,
-        );
-        buf.put_str(
-            5,
-            4,
-            "予定しているボード構成:",
-            Color::White,
-            Color::Black,
-        );
-        buf.put_str(7, 6, "[1] 雑談ボード        日常メモ・フリースレッド", Color::Cyan, Color::Black);
-        buf.put_str(8, 6, "[2] AI相談室          AI住人にレスをもらえる質問スレッド", Color::Cyan, Color::Black);
-        buf.put_str(9, 6, "[3] メモ / ログ置き場 自分用の80x25テキスト保管庫", Color::Cyan, Color::Black);
+    fn render_bbs(buf: &mut TextBuffer, state: &AppState) {
+        match state.bbs_view {
+            BbsView::Boards => {
+                buf.draw_box(
+                    1,
+                    0,
+                    21,
+                    80,
+                    Some("BBS - 草の根掲示板 [ボード選択]"),
+                    Color::Blue,
+                    Color::Cyan,
+                    Color::Black,
+                );
+                buf.put_str(
+                    3,
+                    4,
+                    "ボードを選んでください (↑/↓/1-3/ENTER / ESCでメニュー):",
+                    Color::Yellow,
+                    Color::Black,
+                );
+                for (i, (name, desc)) in BOARDS.iter().enumerate() {
+                    let row = 6 + i * 2;
+                    let selected = i == state.bbs_board_idx;
+                    let (fg, bg) = if selected {
+                        (Color::Black, Color::Cyan)
+                    } else {
+                        (Color::White, Color::Black)
+                    };
+                    let marker = if selected { ">" } else { " " };
+                    let count = state.bbs.threads_in_board(i).len();
+                    let line = format!(
+                        " {marker} [{}] {}  ({count}スレ)  {}",
+                        i + 1,
+                        pad_right_cols(name, 18),
+                        desc
+                    );
+                    buf.put_field(row, 4, 72, &line, fg, bg);
+                }
+                buf.put_str(
+                    14,
+                    4,
+                    "保存先: ブラウザの localStorage (オフライン閲覧・投稿可)",
+                    Color::Green,
+                    Color::Black,
+                );
+                buf.put_str(
+                    16,
+                    4,
+                    "機能: 新規スレ(N) / レス投稿(R/Enter) / スレ削除(D) / AI住人レス(F6)",
+                    Color::DimWhite,
+                    Color::Black,
+                );
+            }
+            BbsView::Threads => {
+                let board_name = BOARDS
+                    .get(state.bbs_board_idx)
+                    .map(|(n, _)| *n)
+                    .unwrap_or("ボード");
+                let threads = state.bbs.threads_in_board(state.bbs_board_idx);
+                let title = format!("BBS [{board_name}] ({}スレ)", threads.len());
+                buf.draw_box(
+                    1,
+                    0,
+                    19,
+                    80,
+                    Some(&title),
+                    Color::Blue,
+                    Color::Cyan,
+                    Color::Black,
+                );
+                if threads.is_empty() {
+                    buf.put_str(
+                        4,
+                        4,
+                        "(スレッドがありません。N キーで新規作成できます)",
+                        Color::DimWhite,
+                        Color::Black,
+                    );
+                } else {
+                    for (i, t) in threads.iter().take(16).enumerate() {
+                        let row = 2 + i;
+                        let selected = i == state.bbs_thread_idx;
+                        let (fg, bg) = if selected {
+                            (Color::Black, Color::Cyan)
+                        } else {
+                            (Color::White, Color::Black)
+                        };
+                        let marker = if selected { ">" } else { " " };
+                        let line = format!(
+                            " {marker} #{:<3} {} ({}レス)",
+                            t.id,
+                            ellipsis_cols(&t.title, 56),
+                            t.posts.len()
+                        );
+                        buf.put_field(row, 2, 76, &line, fg, bg);
+                    }
+                }
+                let input_title = match state.bbs_input_mode {
+                    BbsInputMode::NewThreadTitle => "新規スレッドタイトル (ENTERで作成 / ESCで取消)",
+                    _ => "操作: ENTER:開く / N:新規スレ / D:削除 / ESC:ボード一覧",
+                };
+                let b_col = if state.bbs_input_mode == BbsInputMode::NewThreadTitle {
+                    Color::Yellow
+                } else {
+                    Color::DimWhite
+                };
+                buf.draw_box(20, 0, 3, 80, Some(input_title), b_col, Color::White, Color::Black);
+                buf.put_str(21, 2, ">", Color::Yellow, Color::Black);
+            }
+            BbsView::Posts => {
+                let tid = state.bbs_thread_id;
+                let thread = tid.and_then(|id| state.bbs.thread(id));
+                let title = if let Some(t) = thread {
+                    let ai_tag = if state.bbs_ai_generating { " [AI生成中]" } else { "" };
+                    format!("#{} {}{ai_tag}", t.id, ellipsis_cols(&t.title, 54))
+                } else {
+                    "スレッド".to_string()
+                };
+                buf.draw_box(
+                    1,
+                    0,
+                    19,
+                    80,
+                    Some(&title),
+                    Color::Blue,
+                    Color::Cyan,
+                    Color::Black,
+                );
 
-        buf.put_str(12, 4, "予定機能:", Color::White, Color::Black);
-        buf.put_str(14, 6, "・localStorage / IndexedDB によるオフライン保存", Color::Green, Color::Black);
-        buf.put_str(15, 6, "・新規スレッド作成 / レス投稿 / >>1 引用 / 削除", Color::Green, Color::Black);
-        buf.put_str(16, 6, "・F6 キーで AI 住人がスレッドに自動返信", Color::Green, Color::Black);
+                let mut lines: Vec<(String, Color)> = Vec::new();
+                if let Some(t) = thread {
+                    for p in &t.posts {
+                        let header_color = if p.author == "AI-9801" {
+                            Color::Green
+                        } else if p.author == "SYSOP" {
+                            Color::Yellow
+                        } else {
+                            Color::Cyan
+                        };
+                        lines.push((format!("[#{}] {}", p.id, p.author), header_color));
+                        for wl in wrap_text(&p.body, 73) {
+                            lines.push((format!("  {wl}"), Color::White));
+                        }
+                        lines.push((String::new(), Color::Black));
+                    }
+                } else {
+                    lines.push(("(スレッドが見つかりません)".to_string(), Color::Red));
+                }
 
-        buf.put_str(19, 4, "[ESC] メインメニューに戻る   [F2] AIチャットへ", Color::DimWhite, Color::Black);
+                let view_h = 17;
+                let max_scroll = lines.len().saturating_sub(view_h);
+                let scroll = state.bbs_scroll.min(max_scroll);
+                let end = lines.len().saturating_sub(scroll);
+                let start = end.saturating_sub(view_h);
+                for (i, (text, col)) in lines[start..end].iter().enumerate() {
+                    buf.put_field(2 + i, 2, 76, text, *col, Color::Black);
+                }
+
+                let input_title = match state.bbs_input_mode {
+                    BbsInputMode::Reply => "レス投稿 (>>1 で引用可 / ENTERで投稿 / ESCで取消)",
+                    _ => "操作: R/ENTER:レス / F6:AI住人レス / PgUp,PgDn:スクロール / ESC:戻る",
+                };
+                let b_col = if state.bbs_input_mode == BbsInputMode::Reply {
+                    Color::Yellow
+                } else if state.bbs_ai_generating {
+                    Color::Green
+                } else {
+                    Color::DimWhite
+                };
+                buf.draw_box(20, 0, 3, 80, Some(input_title), b_col, Color::White, Color::Black);
+                buf.put_str(21, 2, ">", Color::Yellow, Color::Black);
+            }
+        }
     }
 
     fn render_games(buf: &mut TextBuffer) {
@@ -832,7 +1008,8 @@ mod app {
     fn sync_input_overlay(state: &AppState) {
         let input: HtmlInputElement = get_el("term-input");
         let show = matches!(state.screen, ScreenId::Chat)
-            || (state.screen == ScreenId::Settings && state.edit_target != EditTarget::None);
+            || (state.screen == ScreenId::Settings && state.edit_target != EditTarget::None)
+            || (state.screen == ScreenId::Bbs && state.bbs_input_mode != BbsInputMode::None);
 
         if show {
             let _ = input.class_list().remove_1("hidden");
@@ -841,6 +1018,19 @@ mod app {
                     input.set_type("text");
                     input.set_placeholder("メッセージを入力して Enter...");
                     input.set_disabled(state.is_streaming);
+                }
+                ScreenId::Bbs => {
+                    input.set_type("text");
+                    input.set_disabled(false);
+                    match state.bbs_input_mode {
+                        BbsInputMode::NewThreadTitle => {
+                            input.set_placeholder("新しいスレッドのタイトルを入力して Enter...");
+                        }
+                        BbsInputMode::Reply => {
+                            input.set_placeholder("レス本文を入力 (>>1 で引用可)...");
+                        }
+                        BbsInputMode::None => {}
+                    }
                 }
                 ScreenId::Settings => {
                     input.set_disabled(false);
@@ -899,7 +1089,7 @@ mod app {
         match state.screen {
             ScreenId::Menu => render_menu(&mut buf, state),
             ScreenId::Chat => render_chat(&mut buf, state),
-            ScreenId::Bbs => render_bbs(&mut buf),
+            ScreenId::Bbs => render_bbs(&mut buf, state),
             ScreenId::Games => render_games(&mut buf),
             ScreenId::Settings => render_settings(&mut buf, state),
             ScreenId::Help => render_help(&mut buf),
@@ -1137,6 +1327,7 @@ mod app {
             st.screen = target;
             st.edit_target = EditTarget::None;
             st.in_model_list = false;
+            st.bbs_input_mode = BbsInputMode::None;
             match target {
                 ScreenId::Menu => {
                     st.set_status("MENU | ↑↓/1-5/ENTER で選択", Color::Green);
@@ -1155,7 +1346,7 @@ mod app {
                     st.set_status("SETUP | ↑↓で移動 / ENTERで編集・実行 / ESCでメニュー", Color::Green);
                 }
                 ScreenId::Bbs => {
-                    st.set_status("BBS | Phase 2 で実装予定 (ESC で戻る)", Color::Yellow);
+                    st.set_status("BBS | ↑↓/1-3/ENTER で操作 / F6:AI住人レス / ESC:戻る", Color::Green);
                 }
                 ScreenId::Games => {
                     st.set_status("GAMES | Phase 3 で実装予定 (ESC で戻る)", Color::Yellow);
@@ -1326,6 +1517,192 @@ mod app {
         save_setting(HISTORY_STORAGE, "[]");
         st.set_status("チャット履歴を消去しました", Color::Green);
         render(&st);
+    }
+
+    async fn request_openrouter_once(
+        proxy_base: Option<String>,
+        proxy_token: Option<String>,
+        api_key: String,
+        model: String,
+        messages: Vec<Message>,
+    ) -> Result<String, String> {
+        let headers = Headers::new().map_err(|e| format!("{e:?}"))?;
+        headers
+            .set("Content-Type", "application/json")
+            .map_err(|e| format!("{e:?}"))?;
+
+        let url = if let Some(base) = proxy_base {
+            if let Some(tok) = proxy_token
+                && !tok.trim().is_empty()
+            {
+                headers
+                    .set("X-App-Token", tok.trim())
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            format!("{base}/api/chat")
+        } else {
+            headers
+                .set("Authorization", &format!("Bearer {api_key}"))
+                .map_err(|e| format!("{e:?}"))?;
+            headers
+                .set("HTTP-Referer", "https://github.com/seiumiyata/openrouter-chat")
+                .map_err(|e| format!("{e:?}"))?;
+            headers
+                .set("X-Title", "openrouter-chat-pc98-wasm")
+                .map_err(|e| format!("{e:?}"))?;
+            OPENROUTER_CHAT_URL.to_string()
+        };
+
+        let body_struct = ChatRequest {
+            model: &model,
+            messages: &messages,
+            stream: false,
+        };
+        let body_json = serde_json::to_string(&body_struct).map_err(|e| e.to_string())?;
+
+        let opts = RequestInit::new();
+        opts.set_method("POST");
+        opts.set_mode(RequestMode::Cors);
+        opts.set_headers(&headers);
+        opts.set_body(&JsValue::from_str(&body_json));
+
+        let request = Request::new_with_str_and_init(&url, &opts)
+            .map_err(|e| format!("{e:?}"))?;
+        let resp_val = JsFuture::from(window().fetch_with_request(&request))
+            .await
+            .map_err(|e| format!("ネットワークエラー: {e:?}"))?;
+        let resp: Response = resp_val.dyn_into().map_err(|e| format!("{e:?}"))?;
+
+        if !resp.ok() {
+            return Err(format!("HTTP {} エラー", resp.status()));
+        }
+
+        let text_val = JsFuture::from(resp.text().map_err(|e| format!("{e:?}"))?)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        let json_str = text_val
+            .as_string()
+            .ok_or_else(|| "レスポンスが文字列ではありません".to_string())?;
+        let val: serde_json::Value =
+            serde_json::from_str(&json_str).map_err(|e| format!("JSONパースエラー: {e}"))?;
+        let content = val["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if content.is_empty() {
+            return Err("AIからの応答が空でした".to_string());
+        }
+        Ok(content)
+    }
+
+    fn commit_bbs_input(state: &Rc<RefCell<AppState>>) {
+        let input: HtmlInputElement = get_el("term-input");
+        let val = input.value().trim().to_string();
+        let mut st = state.borrow_mut();
+        if val.is_empty() {
+            st.bbs_input_mode = BbsInputMode::None;
+            render(&st);
+            blur_input();
+            return;
+        }
+
+        match st.bbs_input_mode {
+            BbsInputMode::NewThreadTitle => {
+                let board = st.bbs_board_idx;
+                let tid = st.bbs.create_thread(board, val, "YOU", "スレッドを作成しました。");
+                st.persist_bbs();
+                st.bbs_thread_idx = 0;
+                st.bbs_thread_id = Some(tid);
+                st.bbs_view = BbsView::Posts;
+                st.bbs_scroll = 0;
+                st.set_status(format!("スレッド #{tid} を作成しました (R/ENTERでレス / F6でAIレス)"), Color::Green);
+            }
+            BbsInputMode::Reply => {
+                if let Some(tid) = st.bbs_thread_id
+                    && let Some(t) = st.bbs.thread_mut(tid)
+                {
+                    let pid = t.add_post("YOU", val);
+                    st.persist_bbs();
+                    st.bbs_scroll = 0;
+                    st.set_status(format!("#{pid} を投稿しました (F6でAI住人レス)"), Color::Green);
+                }
+            }
+            BbsInputMode::None => {}
+        }
+
+        st.bbs_input_mode = BbsInputMode::None;
+        input.set_value("");
+        render(&st);
+        blur_input();
+    }
+
+    fn trigger_bbs_ai_reply(state: &Rc<RefCell<AppState>>) {
+        let (tid, context, proxy_base, proxy_token, api_key, model) = {
+            let mut st = state.borrow_mut();
+            if st.bbs_ai_generating {
+                return;
+            }
+            let Some(tid) = st.bbs_thread_id else {
+                st.set_status("スレッドを開いてから F6 を押してください", Color::Yellow);
+                render(&st);
+                return;
+            };
+            if !st.is_proxy_mode() && st.api_key.trim().is_empty() {
+                st.set_status("Proxy URL または APIキーを F4 (SETUP) で設定してください", Color::Red);
+                render(&st);
+                return;
+            }
+            let Some(ctx) = st.bbs.build_ai_reply_context(tid) else {
+                return;
+            };
+            st.bbs_ai_generating = true;
+            st.set_status("AI住人 (AI-9801) が返信を生成中...", Color::Yellow);
+            render(&st);
+
+            let base = if st.is_proxy_mode() {
+                Some(st.normalized_proxy_base())
+            } else {
+                None
+            };
+            let tok = if st.proxy_token.trim().is_empty() {
+                None
+            } else {
+                Some(st.proxy_token.trim().to_string())
+            };
+            let model = if st.model.trim().is_empty() {
+                MUSE_SPARK_CONTRIBUTOR_ID.to_string()
+            } else {
+                st.model.trim().to_string()
+            };
+            (tid, ctx, base, tok, st.api_key.trim().to_string(), model)
+        };
+
+        let messages = vec![
+            Message::system("あなたはPC-98時代の草の根BBSに常駐する親切なAI住人「AI-9801」です。日本語で親しみやすく簡潔に返信します。"),
+            Message::user(context),
+        ];
+
+        let state_done = Rc::clone(state);
+        spawn_local(async move {
+            let result = request_openrouter_once(proxy_base, proxy_token, api_key, model, messages).await;
+            let mut st = state_done.borrow_mut();
+            st.bbs_ai_generating = false;
+            match result {
+                Ok(reply) => {
+                    if let Some(t) = st.bbs.thread_mut(tid) {
+                        let pid = t.add_post("AI-9801", reply);
+                        st.persist_bbs();
+                        st.bbs_scroll = 0;
+                        st.set_status(format!("AI-9801 が #{pid} にレスしました"), Color::Green);
+                    }
+                }
+                Err(err) => {
+                    st.set_status(format!("AIレス生成エラー: {err}"), Color::Red);
+                }
+            }
+            render(&st);
+        });
     }
 
     fn commit_settings_edit(state: &Rc<RefCell<AppState>>) {
@@ -1755,7 +2132,206 @@ mod app {
             return;
         }
 
-        // BBS / Games / Help screens
+        // BBS screen (Phase 2)
+        if screen == ScreenId::Bbs {
+            let (view, input_mode) = {
+                let st = state.borrow();
+                (st.bbs_view, st.bbs_input_mode)
+            };
+
+            if input_mode != BbsInputMode::None {
+                if key == "Enter" {
+                    ev.prevent_default();
+                    commit_bbs_input(state);
+                } else if key == "Escape" {
+                    ev.prevent_default();
+                    let mut st = state.borrow_mut();
+                    st.bbs_input_mode = BbsInputMode::None;
+                    st.set_status("入力をキャンセルしました", Color::DimWhite);
+                    render(&st);
+                    blur_input();
+                }
+                return;
+            }
+
+            match view {
+                BbsView::Boards => match key.as_str() {
+                    "Escape" => {
+                        ev.prevent_default();
+                        navigate_to(state, ScreenId::Menu);
+                    }
+                    "ArrowUp" | "k" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.bbs_board_idx = if st.bbs_board_idx == 0 {
+                            BOARDS.len() - 1
+                        } else {
+                            st.bbs_board_idx - 1
+                        };
+                        render(&st);
+                    }
+                    "ArrowDown" | "j" | "Tab" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.bbs_board_idx = (st.bbs_board_idx + 1) % BOARDS.len();
+                        render(&st);
+                    }
+                    "1" | "2" | "3" => {
+                        if let Ok(n) = key.parse::<usize>()
+                            && n >= 1
+                            && n <= BOARDS.len()
+                        {
+                            ev.prevent_default();
+                            let mut st = state.borrow_mut();
+                            st.bbs_board_idx = n - 1;
+                            st.bbs_thread_idx = 0;
+                            st.bbs_view = BbsView::Threads;
+                            st.set_status("BBS | ENTER:スレッドを開く / N:新規スレ / ESC:ボード一覧", Color::Green);
+                            render(&st);
+                        }
+                    }
+                    "Enter" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.bbs_thread_idx = 0;
+                        st.bbs_view = BbsView::Threads;
+                        st.set_status("BBS | ENTER:スレッドを開く / N:新規スレ / ESC:ボード一覧", Color::Green);
+                        render(&st);
+                    }
+                    _ => {}
+                },
+                BbsView::Threads => match key.as_str() {
+                    "Escape" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.bbs_view = BbsView::Boards;
+                        st.set_status("BBS | ↑↓/1-3/ENTER でボード選択", Color::Green);
+                        render(&st);
+                    }
+                    "ArrowUp" | "k" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        let len = st.bbs.threads_in_board(st.bbs_board_idx).len();
+                        if len > 0 {
+                            st.bbs_thread_idx = if st.bbs_thread_idx == 0 {
+                                len - 1
+                            } else {
+                                st.bbs_thread_idx - 1
+                            };
+                        }
+                        render(&st);
+                    }
+                    "ArrowDown" | "j" | "Tab" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        let len = st.bbs.threads_in_board(st.bbs_board_idx).len();
+                        if len > 0 {
+                            st.bbs_thread_idx = (st.bbs_thread_idx + 1) % len;
+                        }
+                        render(&st);
+                    }
+                    "Enter" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        let tid = st
+                            .bbs
+                            .threads_in_board(st.bbs_board_idx)
+                            .get(st.bbs_thread_idx)
+                            .map(|t| t.id);
+                        if let Some(id) = tid {
+                            st.bbs_thread_id = Some(id);
+                            st.bbs_scroll = 0;
+                            st.bbs_view = BbsView::Posts;
+                            st.set_status("BBS | R/ENTER:レス投稿 / F6:AI住人レス / ESC:戻る", Color::Green);
+                        }
+                        render(&st);
+                    }
+                    "n" | "N" => {
+                        ev.prevent_default();
+                        {
+                            let mut st = state.borrow_mut();
+                            st.bbs_input_mode = BbsInputMode::NewThreadTitle;
+                            st.set_status("新規スレッドタイトルを入力して ENTER / ESC で取消", Color::Yellow);
+                            render(&st);
+                        }
+                        focus_input_with_value("");
+                    }
+                    "d" | "D" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        let tid = st
+                            .bbs
+                            .threads_in_board(st.bbs_board_idx)
+                            .get(st.bbs_thread_idx)
+                            .map(|t| t.id);
+                        if let Some(id) = tid {
+                            st.bbs.delete_thread(id);
+                            st.persist_bbs();
+                            let new_len = st.bbs.threads_in_board(st.bbs_board_idx).len();
+                            if new_len == 0 {
+                                st.bbs_thread_idx = 0;
+                            } else if st.bbs_thread_idx >= new_len {
+                                st.bbs_thread_idx = new_len - 1;
+                            }
+                            st.set_status(format!("スレッド #{id} を削除しました"), Color::Yellow);
+                        }
+                        render(&st);
+                    }
+                    _ => {}
+                },
+                BbsView::Posts => match key.as_str() {
+                    "Escape" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.bbs_view = BbsView::Threads;
+                        st.set_status("BBS | ENTER:スレッドを開く / N:新規スレ / D:削除", Color::Green);
+                        render(&st);
+                    }
+                    "ArrowUp" | "k" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.bbs_scroll = st.bbs_scroll.saturating_add(1);
+                        render(&st);
+                    }
+                    "ArrowDown" | "j" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.bbs_scroll = st.bbs_scroll.saturating_sub(1);
+                        render(&st);
+                    }
+                    "PageUp" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.bbs_scroll = st.bbs_scroll.saturating_add(10);
+                        render(&st);
+                    }
+                    "PageDown" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.bbs_scroll = st.bbs_scroll.saturating_sub(10);
+                        render(&st);
+                    }
+                    "r" | "R" | "Enter" => {
+                        ev.prevent_default();
+                        {
+                            let mut st = state.borrow_mut();
+                            st.bbs_input_mode = BbsInputMode::Reply;
+                            st.set_status("レス本文を入力して ENTER / ESC で取消", Color::Yellow);
+                            render(&st);
+                        }
+                        focus_input_with_value("");
+                    }
+                    "F6" => {
+                        ev.prevent_default();
+                        trigger_bbs_ai_reply(state);
+                    }
+                    _ => {}
+                },
+            }
+            return;
+        }
+
+        // Games / Help screens
         if key == "Escape" {
             ev.prevent_default();
             navigate_to(state, ScreenId::Menu);
