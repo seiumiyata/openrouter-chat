@@ -32,7 +32,7 @@ mod app {
     use crate::rogue_neo::RogueNeo;
     use crate::sprites::SpriteBank;
     use crate::sudoku_98::Sudoku98;
-    use crate::wiz_98::{Wiz98, WizView};
+    use crate::wiz_98::{WIZ_SAVE_KEY, Wiz98, WizView};
     use crate::screen::{
         Color, ScreenId, TextBuffer, ellipsis_cols, pad_right_cols, truncate_cols, wrap_text,
     };
@@ -315,7 +315,8 @@ mod app {
                     (js_sys::Date::now() as u32) ^ 0x50D0_9801,
                     load_setting(SUDOKU_98_SOLVED_STORAGE).parse().unwrap_or(0),
                 ),
-                wiz_98: Wiz98::new(
+                wiz_98: Wiz98::from_save_or_new(
+                    &load_setting(WIZ_SAVE_KEY),
                     (js_sys::Date::now() as u32) ^ 0x0123_9801,
                     load_setting(WIZ_98_BEST_STORAGE).parse().unwrap_or(1),
                 ),
@@ -3365,6 +3366,7 @@ mod app {
                         WizView::Town => match key.as_str() {
                             "Escape" => {
                                 ev.prevent_default();
+                                save_setting(WIZ_SAVE_KEY, &st.wiz_98.to_save_json());
                                 st.game_mode = GameMode::Menu;
                                 st.set_status("GAMES | ↑↓/1-6/ENTER で選択 / ESCでメニュー", Color::Green);
                                 render(&st);
@@ -3383,6 +3385,10 @@ mod app {
                             "2" => { ev.prevent_default(); st.wiz_98.train_member(1); }
                             "3" => { ev.prevent_default(); st.wiz_98.train_member(2); }
                             "4" => { ev.prevent_default(); st.wiz_98.train_member(3); }
+                            "q" | "Q" => { ev.prevent_default(); st.wiz_98.change_class(0); }
+                            "w" | "W" => { ev.prevent_default(); st.wiz_98.change_class(1); }
+                            "e" | "E" => { ev.prevent_default(); st.wiz_98.change_class(2); }
+                            "r" | "R" => { ev.prevent_default(); st.wiz_98.change_class(3); }
                             _ => return,
                         },
                         WizView::Boltac => match key.as_str() {
@@ -3407,31 +3413,46 @@ mod app {
                             "1" | "Enter" => { ev.prevent_default(); st.wiz_98.stay_inn(); }
                             _ => return,
                         },
-                        WizView::Maze => match key.as_str() {
-                            "Escape" => {
-                                ev.prevent_default();
-                                st.wiz_98.enter_town();
+                        WizView::Maze => {
+                            if st.wiz_98.pending_trap.is_some() {
+                                match key.as_str() {
+                                    "1" => { ev.prevent_default(); st.wiz_98.chest_disarm(); }
+                                    "2" => { ev.prevent_default(); st.wiz_98.chest_force_open(); }
+                                    "3" | "Escape" => { ev.prevent_default(); st.wiz_98.chest_leave(); }
+                                    _ => return,
+                                }
+                            } else if !st.wiz_98.enemies.is_empty() {
+                                match key.as_str() {
+                                    "1" => { ev.prevent_default(); st.wiz_98.cmd_attack(); }
+                                    "2" => { ev.prevent_default(); st.wiz_98.cmd_fire(); }
+                                    "3" => { ev.prevent_default(); st.wiz_98.cmd_lightning(); }
+                                    "4" => { ev.prevent_default(); st.wiz_98.cmd_heal(); }
+                                    "5" => { ev.prevent_default(); st.wiz_98.cmd_cure(); }
+                                    "6" => { ev.prevent_default(); st.wiz_98.cmd_run(); }
+                                    "p" | "P" => { ev.prevent_default(); st.wiz_98.use_potion(); }
+                                    _ => return,
+                                }
+                            } else {
+                                match key.as_str() {
+                                    "Escape" | "t" | "T" => { ev.prevent_default(); st.wiz_98.enter_town(); }
+                                    "p" | "P" => { ev.prevent_default(); st.wiz_98.use_potion(); }
+                                    "ArrowUp" | "w" | "W" => { ev.prevent_default(); st.wiz_98.step_forward(); }
+                                    "ArrowDown" | "s" | "S" => { ev.prevent_default(); st.wiz_98.turn_around(); }
+                                    "ArrowLeft" | "a" | "A" => { ev.prevent_default(); st.wiz_98.turn_left(); }
+                                    "ArrowRight" | "d" | "D" => { ev.prevent_default(); st.wiz_98.turn_right(); }
+                                    ">" | "." | "Enter" => { ev.prevent_default(); st.wiz_98.try_descend(); }
+                                    "c" | "C" => { ev.prevent_default(); st.wiz_98.camp_rest(); }
+                                    "r" | "R" => {
+                                        ev.prevent_default();
+                                        st.wiz_98.restart(js_sys::Date::now() as u32);
+                                    }
+                                    _ => return,
+                                }
                             }
-                            "t" | "T" => { ev.prevent_default(); st.wiz_98.enter_town(); }
-                            "p" | "P" => { ev.prevent_default(); st.wiz_98.use_potion(); }
-                            "ArrowUp" | "w" | "W" => { ev.prevent_default(); st.wiz_98.step_forward(); }
-                            "ArrowDown" | "s" | "S" => { ev.prevent_default(); st.wiz_98.turn_around(); }
-                            "ArrowLeft" | "a" | "A" => { ev.prevent_default(); st.wiz_98.turn_left(); }
-                            "ArrowRight" | "d" | "D" => { ev.prevent_default(); st.wiz_98.turn_right(); }
-                            ">" | "." | "Enter" => { ev.prevent_default(); st.wiz_98.try_descend(); }
-                            "c" | "C" => { ev.prevent_default(); st.wiz_98.camp_rest(); }
-                            "1" => { ev.prevent_default(); st.wiz_98.cmd_attack(); }
-                            "2" => { ev.prevent_default(); st.wiz_98.cmd_fire(); }
-                            "3" => { ev.prevent_default(); st.wiz_98.cmd_heal(); }
-                            "4" => { ev.prevent_default(); st.wiz_98.cmd_run(); }
-                            "r" | "R" => {
-                                ev.prevent_default();
-                                st.wiz_98.restart(js_sys::Date::now() as u32);
-                            }
-                            _ => return,
-                        },
+                        }
                     }
                     save_setting(WIZ_98_BEST_STORAGE, &st.wiz_98.best_floor.to_string());
+                    save_setting(WIZ_SAVE_KEY, &st.wiz_98.to_save_json());
                     draw_canvas(&st);
                 }
             }
