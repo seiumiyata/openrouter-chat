@@ -1,7 +1,6 @@
-use pulldown_cmark::{Event, Options, Parser, html};
 use serde::{Deserialize, Serialize};
 
-pub const MUSE_SPARK_CONTRIBUTOR_ID: &str = "meta/muse-spark-1.3";
+pub const DEFAULT_MODEL_ID: &str = "deepseek/deepseek-v4.1-flash-1214";
 pub const FREE_ROUTER_ID: &str = "openrouter/free";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -70,10 +69,8 @@ impl ModelInfo {
         false
     }
 
-    pub fn is_muse_spark_contributor_1_3(&self) -> bool {
-        self.id == MUSE_SPARK_CONTRIBUTOR_ID
-            || self.id == "meta/muse-spark-1.3-contributor"
-            || self.id.starts_with("meta/muse-spark")
+    pub fn is_muse_spark(&self) -> bool {
+        self.id.starts_with("meta/muse-spark")
     }
 
     pub fn is_deepseek(&self) -> bool {
@@ -98,9 +95,7 @@ pub fn filter_models(models: &[ModelInfo], filter: ModelFilter, query: &str) -> 
     let mut filtered: Vec<ModelInfo> = models
         .iter()
         .filter(|m| match filter {
-            ModelFilter::Recommended => {
-                m.is_free() || m.is_muse_spark_contributor_1_3() || m.is_deepseek()
-            }
+            ModelFilter::Recommended => m.is_deepseek() || m.is_free() || m.is_muse_spark(),
             ModelFilter::FreeOnly => m.is_free(),
             ModelFilter::All => true,
         })
@@ -116,18 +111,20 @@ pub fn filter_models(models: &[ModelInfo], filter: ModelFilter, query: &str) -> 
 
     filtered.sort_by(|a, b| {
         let rank = |m: &ModelInfo| -> u8 {
-            if m.id == MUSE_SPARK_CONTRIBUTOR_ID {
+            if m.id == DEFAULT_MODEL_ID {
                 0
-            } else if m.id == FREE_ROUTER_ID {
+            } else if m.id == "deepseek/deepseek-v4-flash-0731" {
                 1
-            } else if m.is_muse_spark_contributor_1_3() {
-                2
-            } else if m.is_free() {
-                3
             } else if m.is_deepseek() {
+                2
+            } else if m.id == FREE_ROUTER_ID {
+                3
+            } else if m.is_free() {
                 4
-            } else {
+            } else if m.is_muse_spark() {
                 5
+            } else {
+                6
             }
         };
         rank(a).cmp(&rank(b)).then_with(|| a.id.cmp(&b.id))
@@ -187,23 +184,6 @@ pub fn parse_sse_line(line: &str) -> Result<SseEvent, serde_json::Error> {
     Ok(SseEvent::Ignore)
 }
 
-/// Converts Markdown to HTML while escaping any raw HTML tags to prevent XSS.
-pub fn render_markdown_safe(markdown: &str) -> String {
-    let mut options = Options::empty();
-    options.insert(Options::ENABLE_TABLES);
-    options.insert(Options::ENABLE_STRIKETHROUGH);
-    options.insert(Options::ENABLE_TASKLISTS);
-
-    let parser = Parser::new_ext(markdown, options).map(|event| match event {
-        Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
-        other => other,
-    });
-
-    let mut html_output = String::new();
-    html::push_html(&mut html_output, parser);
-    html_output
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,7 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn filters_recommended_models_free_and_muse_spark() {
+    fn filters_recommended_models_deepseek_free_and_muse_spark() {
         let models = vec![
             ModelInfo {
                 id: "openai/gpt-4o".to_string(),
@@ -248,33 +228,22 @@ mod tests {
                 pricing: None,
             },
             ModelInfo {
-                id: MUSE_SPARK_CONTRIBUTOR_ID.to_string(),
-                name: Some("Meta: Muse Spark 1.3 Contributor".to_string()),
+                id: DEFAULT_MODEL_ID.to_string(),
+                name: Some("DeepSeek: DeepSeek V4.1 Flash 1214".to_string()),
                 pricing: Some(ModelPricing {
-                    prompt: Some("0.000001".to_string()),
-                    completion: Some("0.000002".to_string()),
+                    prompt: Some("0.00000015".to_string()),
+                    completion: Some("0.0000006".to_string()),
                 }),
             },
         ];
 
         let rec = filter_models(&models, ModelFilter::Recommended, "");
         assert_eq!(rec.len(), 2);
-        assert_eq!(rec[0].id, MUSE_SPARK_CONTRIBUTOR_ID);
+        assert_eq!(rec[0].id, DEFAULT_MODEL_ID);
         assert_eq!(rec[1].id, "google/gemma-4-31b-it:free");
 
         let free = filter_models(&models, ModelFilter::FreeOnly, "");
         assert_eq!(free.len(), 1);
         assert_eq!(free[0].id, "google/gemma-4-31b-it:free");
-    }
-
-    #[test]
-    fn renders_markdown_and_escapes_raw_html() {
-        let md = "# 見出し\n\n**太字** と `code`\n\n<script>alert(1)</script>";
-        let out = render_markdown_safe(md);
-        assert!(out.contains("<h1>見出し</h1>"));
-        assert!(out.contains("<strong>太字</strong>"));
-        assert!(out.contains("<code>code</code>"));
-        assert!(!out.contains("<script>"));
-        assert!(out.contains("&lt;script&gt;"));
     }
 }

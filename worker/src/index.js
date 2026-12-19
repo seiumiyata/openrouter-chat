@@ -1,14 +1,15 @@
 const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
 
-// Brute-force protection settings (per-isolate in-memory guard; pair with Cloudflare WAF/Rate Limiting for global enforcement)
+// Brute-force protection settings (persisted in Cloudflare KV when AUTH_KV is bound)
 const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
-const WINDOW_MS = 15 * 60 * 1000; // Reset failure counter after 15 minutes of inactivity
+const LOCKOUT_SEC = 15 * 60; // 15 minutes
+const WINDOW_SEC = 15 * 60; // Reset failure counter after 15 minutes of inactivity
 const HINT_AFTER_FAILS = 2;
 const FAIL_DELAY_MS = 600;
 
-const failedByIp = new Map();
+// In-memory fallback only if AUTH_KV is not configured
+const fallbackFailedByIp = new Map();
 
 function getAllowedOrigins(env) {
   return String(env.ALLOWED_ORIGINS || "")
@@ -54,6 +55,10 @@ function getClientIp(request) {
   );
 }
 
+function kvKey(ip) {
+  return `auth_fail:${ip}`;
+}
+
 function timingSafeEqualStr(a, b) {
   const enc = new TextEncoder();
   const ab = enc.encode(a);
@@ -66,33 +71,60 @@ function timingSafeEqualStr(a, b) {
   return diff === 0;
 }
 
-function getIpState(ip, now) {
-  const entry = failedByIp.get(ip);
+async function getIpState(env, ip, now) {
+  let entry = null;
+  if (env.AUTH_KV) {
+    const raw = await env.AUTH_KV.get(kvKey(ip));
+    if (raw) {
+      try {
+        entry = JSON.parse(raw);
+      } catch {
+        entry = null;
+      }
+    }
+  } else {
+    entry = fallbackFailedByIp.get(ip) || null;
+  }
   if (!entry) return null;
   if (entry.lockUntil && now >= entry.lockUntil) {
-    failedByIp.delete(ip);
+    await clearFailures(env, ip);
     return null;
   }
-  if (!entry.lockUntil && now - entry.lastFail > WINDOW_MS) {
-    failedByIp.delete(ip);
+  if (!entry.lockUntil && now - entry.lastFail > WINDOW_SEC * 1000) {
+    await clearFailures(env, ip);
     return null;
   }
   return entry;
 }
 
-function recordFailure(ip, now) {
-  const current = getIpState(ip, now) || { count: 0, lastFail: now, lockUntil: 0 };
+async function recordFailure(env, ip, now) {
+  const current = (await getIpState(env, ip, now)) || {
+    count: 0,
+    lastFail: now,
+    lockUntil: 0,
+  };
   current.count += 1;
   current.lastFail = now;
-  if (current.count >= MAX_FAILED_ATTEMPTS) {
-    current.lockUntil = now + LOCKOUT_MS;
+  const locked = current.count >= MAX_FAILED_ATTEMPTS;
+  if (locked) {
+    current.lockUntil = now + LOCKOUT_SEC * 1000;
   }
-  failedByIp.set(ip, current);
+  if (env.AUTH_KV) {
+    await env.AUTH_KV.put(kvKey(ip), JSON.stringify(current), {
+      expirationTtl: locked ? LOCKOUT_SEC : WINDOW_SEC,
+    });
+  } else {
+    fallbackFailedByIp.set(ip, current);
+  }
   return current;
 }
 
-function clearFailures(ip) {
-  failedByIp.delete(ip);
+async function clearFailures(env, ip) {
+  if (env.AUTH_KV) {
+    await env.AUTH_KV.delete(kvKey(ip));
+  } else {
+    fallbackFailedByIp.delete(ip);
+  }
 }
 
 function sleep(ms) {
@@ -130,6 +162,7 @@ export default {
           ok: true,
           hasKey: Boolean((env.OPENROUTER_API_KEY || "").trim()),
           tokenRequired: Boolean((env.APP_ACCESS_TOKEN || "").trim()),
+          globalRateLimit: Boolean(env.AUTH_KV),
         },
         200,
         cors
@@ -140,7 +173,7 @@ export default {
     if (expected) {
       const now = Date.now();
       const ip = getClientIp(request);
-      const state = getIpState(ip, now);
+      const state = await getIpState(env, ip, now);
 
       if (state && state.lockUntil && now < state.lockUntil) {
         const retryAfterSec = Math.ceil((state.lockUntil - now) / 1000);
@@ -157,7 +190,7 @@ export default {
 
       const provided = extractAppToken(request);
       if (!provided || !timingSafeEqualStr(provided, expected)) {
-        const updated = recordFailure(ip, now);
+        const updated = await recordFailure(env, ip, now);
         await sleep(FAIL_DELAY_MS);
 
         if (updated.lockUntil && now < updated.lockUntil) {
@@ -183,7 +216,7 @@ export default {
         return jsonResponse(payload, 401, cors);
       }
 
-      clearFailures(ip);
+      await clearFailures(env, ip);
     }
 
     // Lightweight login verification endpoint (does not call OpenRouter)

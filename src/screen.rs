@@ -4,6 +4,7 @@ pub const COLS: usize = 80;
 pub const ROWS: usize = 25;
 
 /// Classic PC-98 digital RGB palette (black background default).
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Color {
     Black,
@@ -228,6 +229,7 @@ impl TextBuffer {
         }
     }
 
+    #[allow(dead_code)]
     pub fn clear(&mut self, bg: Color) {
         self.cells.fill(Cell::blank(bg));
     }
@@ -255,6 +257,7 @@ impl TextBuffer {
         }
     }
 
+    #[allow(dead_code)]
     pub fn fill_rect(&mut self, row: usize, col: usize, h: usize, w: usize, ch: char, fg: Color, bg: Color) {
         let r_end = (row + h).min(ROWS);
         let c_end = (col + w).min(COLS);

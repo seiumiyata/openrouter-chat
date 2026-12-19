@@ -9,7 +9,7 @@ fn main() {}
 mod app {
     use crate::bbs::{BBS_STORAGE_KEY, BOARDS, BbsStore};
     use crate::client::{
-        ChatRequest, FREE_ROUTER_ID, MUSE_SPARK_CONTRIBUTOR_ID, Message, ModelFilter, ModelInfo,
+        ChatRequest, FREE_ROUTER_ID, DEFAULT_MODEL_ID, Message, ModelFilter, ModelInfo,
         ModelsResponse, SseEvent, filter_models, parse_sse_line,
     };
     use crate::screen::{
@@ -156,7 +156,7 @@ mod app {
             let model = if saved_model.trim().is_empty()
                 || saved_model.trim() == "meta/muse-spark-1.3-contributor"
             {
-                MUSE_SPARK_CONTRIBUTOR_ID.to_string()
+                DEFAULT_MODEL_ID.to_string()
             } else {
                 saved_model
             };
@@ -341,13 +341,33 @@ mod app {
     fn default_models() -> Vec<ModelInfo> {
         vec![
             ModelInfo {
-                id: MUSE_SPARK_CONTRIBUTOR_ID.to_string(),
-                name: Some("Meta: Muse Spark 1.3 Contributor".to_string()),
+                id: DEFAULT_MODEL_ID.to_string(),
+                name: Some("DeepSeek: DeepSeek V4.1 Flash 1214".to_string()),
+                pricing: None,
+            },
+            ModelInfo {
+                id: "deepseek/deepseek-v4-flash-0731".to_string(),
+                name: Some("DeepSeek: DeepSeek V4 Flash 0731".to_string()),
                 pricing: None,
             },
             ModelInfo {
                 id: FREE_ROUTER_ID.to_string(),
                 name: Some("Free Models Router (free)".to_string()),
+                pricing: None,
+            },
+            ModelInfo {
+                id: "z-ai/glm-5.3:free".to_string(),
+                name: Some("Z.ai: GLM 5.3 (free)".to_string()),
+                pricing: None,
+            },
+            ModelInfo {
+                id: "google/gemma-4-31b-it:free".to_string(),
+                name: Some("Google: Gemma 4 31B (free)".to_string()),
+                pricing: None,
+            },
+            ModelInfo {
+                id: "meta/muse-spark-1.3".to_string(),
+                name: Some("Meta: Muse Spark 1.3".to_string()),
                 pricing: None,
             },
         ]
@@ -1162,7 +1182,7 @@ mod app {
                         }
                         EditTarget::ModelId => {
                             input.set_type("text");
-                            input.set_placeholder(MUSE_SPARK_CONTRIBUTOR_ID);
+                            input.set_placeholder(DEFAULT_MODEL_ID);
                         }
                         EditTarget::SystemPrompt => {
                             input.set_type("text");
@@ -1702,7 +1722,7 @@ mod app {
             let snapshot = st.history.clone();
             st.history.push(Message::assistant(""));
             let model = if st.model.trim().is_empty() {
-                MUSE_SPARK_CONTRIBUTOR_ID.to_string()
+                DEFAULT_MODEL_ID.to_string()
             } else {
                 st.model.trim().to_string()
             };
@@ -1922,7 +1942,7 @@ mod app {
                 Some(st.proxy_token.trim().to_string())
             };
             let model = if st.model.trim().is_empty() {
-                MUSE_SPARK_CONTRIBUTOR_ID.to_string()
+                DEFAULT_MODEL_ID.to_string()
             } else {
                 st.model.trim().to_string()
             };
@@ -1998,7 +2018,7 @@ mod app {
             EditTarget::ModelId => {
                 let m = val.trim();
                 st.model = if m.is_empty() {
-                    MUSE_SPARK_CONTRIBUTOR_ID.to_string()
+                    DEFAULT_MODEL_ID.to_string()
                 } else {
                     m.to_string()
                 };
