@@ -134,9 +134,16 @@ mod app {
         status_color: Color,
     }
 
+    const DEFAULT_PROXY_URL: &str = "https://openrouter-chat-proxy.00reiwa.workers.dev";
+
     impl AppState {
         fn new() -> Self {
-            let proxy_url = load_setting(PROXY_URL_STORAGE);
+            let saved_proxy_url = load_setting(PROXY_URL_STORAGE);
+            let proxy_url = if saved_proxy_url.trim().is_empty() {
+                DEFAULT_PROXY_URL.to_string()
+            } else {
+                saved_proxy_url
+            };
             let proxy_token = load_setting(PROXY_TOKEN_STORAGE);
             let api_key = load_setting(KEY_STORAGE);
             let saved_model = load_setting(MODEL_STORAGE);
