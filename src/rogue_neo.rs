@@ -688,7 +688,7 @@ impl RogueNeo {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn draw(&self, ctx: &web_sys::CanvasRenderingContext2d) {
+    pub fn draw(&self, ctx: &web_sys::CanvasRenderingContext2d, sprites: &crate::sprites::SpriteBank) {
         // Clear 640x400 black background
         ctx.set_fill_style_str("#000000");
         ctx.fill_rect(0.0, 0.0, 640.0, 400.0);
@@ -770,46 +770,76 @@ impl RogueNeo {
             }
         }
 
-        // Draw enemies
+        // Draw enemies (PC-98 pixel-art sprites, slightly oversized for crisp readability)
         for e in &self.enemies {
             if !self.visible[Self::idx(e.x, e.y)] {
                 continue;
             }
             let px = e.x as f64 * TILE_PX;
             let py = e.y as f64 * TILE_PX;
-            let col = if e.freeze_turns > 0 {
-                "#54ffff"
-            } else if e.burn_turns > 0 {
-                "#ff8800"
-            } else {
-                match e.kind {
+            let (img, sz) = match e.kind {
+                EnemyKind::Slime => (&sprites.neo_slime, 22.0),
+                EnemyKind::Goblin => (&sprites.neo_goblin, 24.0),
+                EnemyKind::Skeleton => (&sprites.neo_skeleton, 24.0),
+                EnemyKind::Mage => (&sprites.neo_mage, 25.0),
+                EnemyKind::Dragon => (&sprites.neo_dragon, 32.0),
+            };
+            let drew = crate::sprites::SpriteBank::draw_sprite(
+                ctx,
+                img,
+                px + TILE_PX * 0.5,
+                py + TILE_PX + 2.0,
+                sz,
+                sz,
+                true,
+            );
+            if !drew {
+                let col = match e.kind {
                     EnemyKind::Slime => "#54ff54",
                     EnemyKind::Goblin => "#a8a800",
                     EnemyKind::Skeleton => "#ffffff",
                     EnemyKind::Mage => "#ff54ff",
                     EnemyKind::Dragon => "#ff5454",
-                }
-            };
-            ctx.set_fill_style_str(col);
-            ctx.fill_rect(px + 3.0, py + 3.0, 10.0, 10.0);
-            ctx.set_fill_style_str("#000000");
-            ctx.fill_rect(px + 5.0, py + 6.0, 2.0, 2.0);
-            ctx.fill_rect(px + 9.0, py + 6.0, 2.0, 2.0);
+                };
+                ctx.set_fill_style_str(col);
+                ctx.fill_rect(px + 3.0, py + 3.0, 10.0, 10.0);
+            }
+            // Status ring for freeze / burn
+            if e.freeze_turns > 0 {
+                ctx.set_stroke_style_str("#54ffff");
+                ctx.stroke_rect(px + 1.0, py + 1.0, 14.0, 14.0);
+            } else if e.burn_turns > 0 {
+                ctx.set_stroke_style_str("#ff8800");
+                ctx.stroke_rect(px + 1.0, py + 1.0, 14.0, 14.0);
+            }
             // Tiny HP bar
             let ratio = (e.hp.max(0) as f64) / (e.max_hp.max(1) as f64);
+            ctx.set_fill_style_str("#330000");
+            ctx.fill_rect(px + 1.0, py - 4.0, 14.0, 3.0);
             ctx.set_fill_style_str("#ff3b3b");
-            ctx.fill_rect(px + 2.0, py + 1.0, 12.0 * ratio, 2.0);
+            ctx.fill_rect(px + 1.0, py - 4.0, 14.0 * ratio, 3.0);
         }
 
-        // Draw player
+        // Draw player (PC-98 pixel-art knight hero)
         let ppx = self.px as f64 * TILE_PX;
         let ppy = self.py as f64 * TILE_PX;
-        ctx.set_fill_style_str(if self.game_over { "#ff5454" } else { "#54ffff" });
-        ctx.fill_rect(ppx + 2.0, ppy + 2.0, 12.0, 12.0);
-        ctx.set_fill_style_str("#ffffff");
-        ctx.fill_rect(ppx + 4.0, ppy + 4.0, 8.0, 5.0);
-        ctx.set_fill_style_str("#0000a8");
-        ctx.fill_rect(ppx + 6.0 + self.face_x as f64 * 2.0, ppy + 6.0, 2.0, 2.0);
+        let hero_drew = crate::sprites::SpriteBank::draw_sprite(
+            ctx,
+            &sprites.neo_hero,
+            ppx + TILE_PX * 0.5,
+            ppy + TILE_PX + 2.0,
+            26.0,
+            26.0,
+            true,
+        );
+        if !hero_drew {
+            ctx.set_fill_style_str(if self.game_over { "#ff5454" } else { "#54ffff" });
+            ctx.fill_rect(ppx + 2.0, ppy + 2.0, 12.0, 12.0);
+        }
+        if self.game_over {
+            ctx.set_stroke_style_str("#ff3b3b");
+            ctx.stroke_rect(ppx, ppy, TILE_PX, TILE_PX);
+        }
 
         // Right-side PC-98 HUD panel (x: 512..640)
         ctx.set_fill_style_str("#000044");

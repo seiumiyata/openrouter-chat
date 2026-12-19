@@ -515,45 +515,46 @@ impl Action98 {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn draw(&self, ctx: &web_sys::CanvasRenderingContext2d) {
-        ctx.set_fill_style_str("#000022");
+    pub fn draw(&self, ctx: &web_sys::CanvasRenderingContext2d, sprites: &crate::sprites::SpriteBank) {
+        // Dark obsidian crypt backdrop (POE2 mood)
+        ctx.set_fill_style_str("#09080c");
         ctx.fill_rect(0.0, 0.0, 640.0, 400.0);
 
-        // Top HUD bar
-        ctx.set_fill_style_str("#000055");
+        // Top HUD bar (weathered iron + ember gold)
+        ctx.set_fill_style_str("#141117");
         ctx.fill_rect(0.0, 0.0, 640.0, 42.0);
-        ctx.set_stroke_style_str("#54ffff");
+        ctx.set_stroke_style_str("#6e3a28");
         ctx.stroke_rect(1.0, 1.0, 638.0, 40.0);
 
         ctx.set_font("bold 12px monospace");
-        ctx.set_fill_style_str("#ffff54");
+        ctx.set_fill_style_str("#e6c27a");
         let _ = ctx.fill_text(&format!("ACTION-98  WAVE:{} (BEST:{})", self.wave, self.best_wave), 12.0, 18.0);
-        ctx.set_fill_style_str("#ffffff");
+        ctx.set_fill_style_str("#d4d0c8");
         let _ = ctx.fill_text(&format!("SCORE:{}  ENEMY:{}", self.score, self.enemies.len()), 12.0, 34.0);
 
-        // HP bar
-        ctx.set_fill_style_str("#222222");
+        // HP bar (crimson blood globe style)
+        ctx.set_fill_style_str("#211214");
         ctx.fill_rect(260.0, 8.0, 150.0, 10.0);
-        ctx.set_fill_style_str("#54ff54");
+        ctx.set_fill_style_str("#b82929");
         ctx.fill_rect(260.0, 8.0, 150.0 * (self.hp / self.max_hp.max(1.0)).clamp(0.0, 1.0), 10.0);
-        ctx.set_fill_style_str("#ffffff");
+        ctx.set_fill_style_str("#f0e6d2");
         let _ = ctx.fill_text(&format!("HP {:.0}/{:.0}", self.hp, self.max_hp), 418.0, 17.0);
 
-        // MP bar
-        ctx.set_fill_style_str("#222222");
+        // MP bar (cold sapphire)
+        ctx.set_fill_style_str("#101624");
         ctx.fill_rect(260.0, 23.0, 150.0, 10.0);
-        ctx.set_fill_style_str("#5454ff");
+        ctx.set_fill_style_str("#2d6cdf");
         ctx.fill_rect(260.0, 23.0, 150.0 * (self.mp / self.max_mp.max(1.0)).clamp(0.0, 1.0), 10.0);
-        ctx.set_fill_style_str("#54ffff");
+        ctx.set_fill_style_str("#9ac2ff");
         let _ = ctx.fill_text(&format!("MP {:.0}/{:.0}", self.mp, self.max_mp), 418.0, 32.0);
 
-        ctx.set_fill_style_str("#a8a8a8");
+        ctx.set_fill_style_str("#9a928a");
         let _ = ctx.fill_text("Z/SPC:斬 X/SHF:回避 C:魔法", 498.0, 34.0);
 
-        // Arena floor grid
-        ctx.set_fill_style_str("#11111d");
+        // Grim stone crypt arena floor
+        ctx.set_fill_style_str("#15131a");
         ctx.fill_rect(ARENA_X, ARENA_Y, ARENA_W, ARENA_H);
-        ctx.set_stroke_style_str("#333366");
+        ctx.set_stroke_style_str("#26222e");
         let mut gx = ARENA_X;
         while gx <= ARENA_X + ARENA_W {
             ctx.begin_path();
@@ -570,73 +571,122 @@ impl Action98 {
             ctx.stroke();
             gy += 32.0;
         }
-        ctx.set_stroke_style_str("#5454ff");
+        ctx.set_stroke_style_str("#5a2d28");
         ctx.stroke_rect(ARENA_X, ARENA_Y, ARENA_W, ARENA_H);
 
         // Drops
         for d in &self.drops {
             let col = match d.kind {
-                DropKind::Heart => "#ff5454",
-                DropKind::MpOrb => "#54ffff",
-                DropKind::Gold => "#ffff54",
+                DropKind::Heart => "#d93838",
+                DropKind::MpOrb => "#4f9dff",
+                DropKind::Gold => "#e6b84d",
             };
             ctx.set_fill_style_str(col);
             ctx.fill_rect(d.x - 4.0, d.y - 4.0, 8.0, 8.0);
         }
 
-        // Enemies
+        // Enemies (POE2-inspired realistic dark fantasy sprites with grounded shadow)
         for e in &self.enemies {
-            let col = if e.hit_flash > 0.0 {
-                "#ffffff"
-            } else {
-                match e.kind {
-                    AEnemyKind::Slime => "#54ff54",
-                    AEnemyKind::Knight => "#a8a800",
-                    AEnemyKind::Mage => "#ff54ff",
-                    AEnemyKind::Boss => "#ff5454",
-                }
+            // Grounded shadow
+            ctx.set_fill_style_str("rgba(0,0,0,0.45)");
+            ctx.begin_path();
+            let _ = ctx.ellipse(e.x, e.y + e.radius * 0.7, e.radius * 1.1, e.radius * 0.42, 0.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+
+            let (img, sz) = match e.kind {
+                AEnemyKind::Slime => (&sprites.arpg_slime, 42.0),
+                AEnemyKind::Knight => (&sprites.arpg_knight, 52.0),
+                AEnemyKind::Mage => (&sprites.arpg_mage, 52.0),
+                AEnemyKind::Boss => (&sprites.arpg_boss, 88.0),
             };
-            ctx.set_fill_style_str(col);
-            ctx.fill_rect(e.x - e.radius, e.y - e.radius, e.radius * 2.0, e.radius * 2.0);
-            ctx.set_fill_style_str("#000000");
-            ctx.fill_rect(e.x - 4.0, e.y - 2.0, 3.0, 3.0);
-            ctx.fill_rect(e.x + 2.0, e.y - 2.0, 3.0, 3.0);
+            let drew = crate::sprites::SpriteBank::draw_sprite(
+                ctx,
+                img,
+                e.x,
+                e.y + e.radius * 0.9,
+                sz,
+                sz,
+                false,
+            );
+            if !drew || e.hit_flash > 0.0 {
+                if !drew {
+                    let col = match e.kind {
+                        AEnemyKind::Slime => "#54a854",
+                        AEnemyKind::Knight => "#a89870",
+                        AEnemyKind::Mage => "#b868b8",
+                        AEnemyKind::Boss => "#d93838",
+                    };
+                    ctx.set_fill_style_str(col);
+                    ctx.fill_rect(e.x - e.radius, e.y - e.radius, e.radius * 2.0, e.radius * 2.0);
+                } else {
+                    ctx.set_stroke_style_str("#fff2cc");
+                    ctx.set_line_width(2.0);
+                    ctx.begin_path();
+                    let _ = ctx.arc(e.x, e.y - 4.0, e.radius * 1.05, 0.0, std::f64::consts::TAU);
+                    ctx.stroke();
+                    ctx.set_line_width(1.0);
+                }
+            }
 
             let r = (e.hp / e.max_hp.max(1.0)).clamp(0.0, 1.0);
-            ctx.set_fill_style_str("#ff3b3b");
-            ctx.fill_rect(e.x - e.radius, e.y - e.radius - 5.0, e.radius * 2.0 * r, 3.0);
+            let bar_y = e.y - sz * 0.78;
+            let bar_w = (e.radius * 2.2).max(26.0);
+            ctx.set_fill_style_str("#1a0c0c");
+            ctx.fill_rect(e.x - bar_w * 0.5, bar_y, bar_w, 4.0);
+            ctx.set_fill_style_str(if e.kind == AEnemyKind::Boss { "#ff4d2e" } else { "#c92a2a" });
+            ctx.fill_rect(e.x - bar_w * 0.5, bar_y, bar_w * r, 4.0);
         }
 
         // Slash effect
         if self.slash_timer > 0.0 {
             let sx = self.px + self.fx * 28.0;
             let sy = self.py + self.fy * 28.0;
-            ctx.set_stroke_style_str("#ffff54");
+            ctx.set_stroke_style_str("#ffd27f");
             ctx.set_line_width(4.0);
             ctx.begin_path();
             let ang = self.fy.atan2(self.fx);
-            let _ = ctx.arc(sx, sy, 22.0, ang - 1.1, ang + 1.1);
+            let _ = ctx.arc(sx, sy, 24.0, ang - 1.15, ang + 1.15);
             ctx.stroke();
             ctx.set_line_width(1.0);
         }
 
-        // Player
-        let pcol = if self.dash_timer > 0.0 {
-            "#ffff54"
-        } else if self.invuln > 0.0 && ((self.invuln * 20.0) as i32 % 2 == 0) {
-            "#ffffff"
-        } else {
-            "#54ffff"
-        };
-        ctx.set_fill_style_str(pcol);
-        ctx.fill_rect(self.px - 9.0, self.py - 9.0, 18.0, 18.0);
-        ctx.set_fill_style_str("#0000a8");
-        ctx.fill_rect(self.px + self.fx * 4.0 - 2.0, self.py + self.fy * 4.0 - 2.0, 4.0, 4.0);
+        // Player (POE2-inspired exile warrior sprite)
+        ctx.set_fill_style_str("rgba(0,0,0,0.5)");
+        ctx.begin_path();
+        let _ = ctx.ellipse(self.px, self.py + 10.0, 14.0, 5.5, 0.0, 0.0, std::f64::consts::TAU);
+        ctx.fill();
+
+        let blink_skip = self.invuln > 0.0 && ((self.invuln * 20.0) as i32 % 2 == 0);
+        if !blink_skip {
+            let drew_hero = crate::sprites::SpriteBank::draw_sprite(
+                ctx,
+                &sprites.arpg_hero,
+                self.px,
+                self.py + 13.0,
+                48.0,
+                48.0,
+                false,
+            );
+            if !drew_hero {
+                ctx.set_fill_style_str("#54ffff");
+                ctx.fill_rect(self.px - 9.0, self.py - 9.0, 18.0, 18.0);
+            }
+        }
+        if self.dash_timer > 0.0 {
+            ctx.set_stroke_style_str("#ffd27f");
+            ctx.set_line_width(2.0);
+            ctx.begin_path();
+            let _ = ctx.arc(self.px, self.py - 4.0, 20.0, 0.0, std::f64::consts::TAU);
+            ctx.stroke();
+            ctx.set_line_width(1.0);
+        }
 
         // Projectiles
         for p in &self.projectiles {
-            ctx.set_fill_style_str(if p.friendly { "#ffaa00" } else { "#ff54ff" });
-            ctx.fill_rect(p.x - 4.0, p.y - 4.0, 8.0, 8.0);
+            ctx.set_fill_style_str(if p.friendly { "#ff9d2e" } else { "#d94dff" });
+            ctx.begin_path();
+            let _ = ctx.arc(p.x, p.y, 4.5, 0.0, std::f64::consts::TAU);
+            ctx.fill();
         }
 
         // Wave-clear 3-choice upgrade overlay

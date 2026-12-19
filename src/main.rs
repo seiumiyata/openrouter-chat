@@ -5,6 +5,7 @@ mod client;
 mod rogue_classic;
 mod rogue_neo;
 mod screen;
+mod sprites;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {}
@@ -24,6 +25,7 @@ mod app {
     };
     use crate::rogue_classic::ClassicRogue;
     use crate::rogue_neo::RogueNeo;
+    use crate::sprites::SpriteBank;
     use crate::screen::{
         Color, ScreenId, TextBuffer, ellipsis_cols, pad_right_cols, truncate_cols, wrap_text,
     };
@@ -166,6 +168,7 @@ mod app {
         classic_rogue: ClassicRogue,
         rogue_neo: RogueNeo,
         action_98: Action98,
+        sprites: SpriteBank,
         // Login gate state
         authenticated: bool,
         login_busy: bool,
@@ -286,6 +289,7 @@ mod app {
                     (js_sys::Date::now() as u32) ^ 0xCAFE_9801,
                     load_setting(ACTION_98_BEST_STORAGE).parse().unwrap_or(1),
                 ),
+                sprites: SpriteBank::new(),
                 authenticated: !needs_login,
                 login_busy: false,
                 login_fails: 0,
@@ -1362,8 +1366,8 @@ mod app {
             && let Ok(ctx) = ctx_obj.dyn_into::<CanvasRenderingContext2d>()
         {
             match state.game_mode {
-                GameMode::RogueNeo => state.rogue_neo.draw(&ctx),
-                GameMode::Action98 => state.action_98.draw(&ctx),
+                GameMode::RogueNeo => state.rogue_neo.draw(&ctx, &state.sprites),
+                GameMode::Action98 => state.action_98.draw(&ctx, &state.sprites),
                 _ => {}
             }
         }
