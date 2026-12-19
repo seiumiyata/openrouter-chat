@@ -363,10 +363,11 @@ impl TextBuffer {
         }
     }
 
-    /// Renders the 80x25 buffer into compact HTML spans grouped by foreground/background color.
-    /// Wide characters emit `<span class="w">..</span>` so each glyph stays locked to 2ch width.
+    /// Renders the 80x25 buffer into fixed-width HTML spans.
+    /// Narrow cells emit `<span class="n ..">` (1 * `--cell-w`) and wide cells emit
+    /// `<span class="w ..">` (2 * `--cell-w`) so box borders never drift on any font.
     pub fn render_html(&self) -> String {
-        let mut out = String::with_capacity(ROWS * COLS * 4);
+        let mut out = String::with_capacity(ROWS * COLS * 28);
         for r in 0..ROWS {
             out.push_str("<div class=\"trow\">");
             let row_start = r * COLS;
@@ -389,22 +390,14 @@ impl TextBuffer {
                     continue;
                 }
 
-                let fg = cell.fg;
-                let bg = cell.bg;
-                out.push_str("<span class=\"");
-                out.push_str(fg.css_fg());
+                out.push_str("<span class=\"n ");
+                out.push_str(cell.fg.css_fg());
                 out.push(' ');
-                out.push_str(bg.css_bg());
+                out.push_str(cell.bg.css_bg());
                 out.push_str("\">");
-                while c < COLS {
-                    let cur = self.cells[row_start + c];
-                    if cur.continuation || cur.wide || cur.fg != fg || cur.bg != bg {
-                        break;
-                    }
-                    escape_html(cur.ch, &mut out);
-                    c += 1;
-                }
+                escape_html(cell.ch, &mut out);
                 out.push_str("</span>");
+                c += 1;
             }
             out.push_str("</div>");
         }

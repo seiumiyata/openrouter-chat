@@ -90,6 +90,15 @@ body {
   white-space: pre;
 }
 
+/* Lock half-width cells cleanly to 1 cell */
+.trow span.n {
+  width: var(--cell-w);
+  min-width: var(--cell-w);
+  max-width: var(--cell-w);
+  text-align: center;
+  overflow: hidden;
+}
+
 /* Lock full-width glyphs cleanly to 2 half-width cells */
 .trow span.w {
   width: calc(var(--cell-w) * 2);
