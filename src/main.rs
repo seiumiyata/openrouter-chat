@@ -2,6 +2,7 @@ mod action_98;
 mod bbs;
 mod bbs_personas;
 mod client;
+mod exile_98;
 mod rogue_classic;
 mod rogue_neo;
 mod screen;
@@ -23,6 +24,7 @@ mod app {
         ChatRequest, FREE_ROUTER_ID, DEFAULT_MODEL_ID, Message, ModelFilter, ModelInfo,
         ModelsResponse, SseEvent, filter_models, parse_sse_line,
     };
+    use crate::exile_98::Exile98;
     use crate::rogue_classic::ClassicRogue;
     use crate::rogue_neo::RogueNeo;
     use crate::sprites::SpriteBank;
@@ -54,11 +56,12 @@ mod app {
     const MODELS_CACHE_STORAGE: &str = "openrouter_models_cache";
     const ROGUE_NEO_BEST_STORAGE: &str = "rogue_neo_best_floor";
     const ACTION_98_BEST_STORAGE: &str = "action_98_best_wave";
+    const EXILE_98_BEST_STORAGE: &str = "exile_98_best_wave";
 
     const MENU_ITEMS: &[(&str, &str, ScreenId)] = &[
         ("1. AI CHAT", "OpenRouter LLM 対話ターミナル", ScreenId::Chat),
-        ("2. BBS", "草の根掲示板 (ローカル保存 / AIレス)", ScreenId::Bbs),
-        ("3. GAMES", "ローグライク広場 (全3作プレイ可)", ScreenId::Games),
+        ("2. BBS", "草の根掲示板 (住人50人 / AI自動投稿)", ScreenId::Bbs),
+        ("3. GAMES", "ローグ & ARPG 広場 (全4作プレイ可)", ScreenId::Games),
         ("4. SETUP / MODELS", "Proxy・APIキー・モデル設定", ScreenId::Settings),
         ("5. HELP", "操作ガイド・キーボード一覧", ScreenId::Help),
     ];
@@ -69,6 +72,7 @@ mod app {
         ClassicRogue,
         RogueNeo,
         Action98,
+        Exile98,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +172,7 @@ mod app {
         classic_rogue: ClassicRogue,
         rogue_neo: RogueNeo,
         action_98: Action98,
+        exile_98: Exile98,
         sprites: SpriteBank,
         // Login gate state
         authenticated: bool,
@@ -288,6 +293,10 @@ mod app {
                 action_98: Action98::new(
                     (js_sys::Date::now() as u32) ^ 0xCAFE_9801,
                     load_setting(ACTION_98_BEST_STORAGE).parse().unwrap_or(1),
+                ),
+                exile_98: Exile98::new(
+                    (js_sys::Date::now() as u32) ^ 0xE711_E980,
+                    load_setting(EXILE_98_BEST_STORAGE).parse().unwrap_or(1),
                 ),
                 sprites: SpriteBank::new(),
                 authenticated: !needs_login,
@@ -1187,8 +1196,9 @@ mod app {
 
         let entries = [
             ("1. CLASSIC ROGUE", "80x25 ASCII 古き良きローグ", "[PLAYABLE]"),
-            ("2. ROGUE-98 NEO", "640x400 PC-98風 × 現代アレンジ", "[PLAYABLE]"),
-            ("3. ACTION-98", "640x400 リアルタイムARPGローグ", "[PLAYABLE]"),
+            ("2. ROGUE-98 NEO", "PC-98ドット絵風 × 現代アレンジ", "[PLAYABLE]"),
+            ("3. ACTION-98", "リアル頭身ダークARPGローグ", "[PLAYABLE]"),
+            ("4. EXILE-98", "POE2風ハクスラARPG (装備/瓶/Boss)", "[NEW!]"),
         ];
         for (i, (name, desc, badge)) in entries.iter().enumerate() {
             let row = 6 + i * 2;
@@ -1356,7 +1366,10 @@ mod app {
     fn draw_canvas(state: &AppState) {
         let canvas: HtmlCanvasElement = get_el("game-canvas");
         let show = state.screen == ScreenId::Games
-            && matches!(state.game_mode, GameMode::RogueNeo | GameMode::Action98);
+            && matches!(
+                state.game_mode,
+                GameMode::RogueNeo | GameMode::Action98 | GameMode::Exile98
+            );
         if !show {
             let _ = canvas.class_list().add_1("hidden");
             return;
@@ -1368,6 +1381,7 @@ mod app {
             match state.game_mode {
                 GameMode::RogueNeo => state.rogue_neo.draw(&ctx, &state.sprites),
                 GameMode::Action98 => state.action_98.draw(&ctx, &state.sprites),
+                GameMode::Exile98 => state.exile_98.draw(&ctx, &state.sprites),
                 _ => {}
             }
         }
@@ -2962,13 +2976,13 @@ mod app {
                     "ArrowUp" | "k" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        st.game_menu_idx = if st.game_menu_idx == 0 { 2 } else { st.game_menu_idx - 1 };
+                        st.game_menu_idx = if st.game_menu_idx == 0 { 3 } else { st.game_menu_idx - 1 };
                         render(&st);
                     }
                     "ArrowDown" | "j" | "Tab" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        st.game_menu_idx = (st.game_menu_idx + 1) % 3;
+                        st.game_menu_idx = (st.game_menu_idx + 1) % 4;
                         render(&st);
                     }
                     "1" => {
@@ -2995,6 +3009,14 @@ mod app {
                         st.set_status("ACTION-98 | WASD/矢印:移動  Space/Z:斬撃  Shift/X:回避  C:魔法", Color::Green);
                         render(&st);
                     }
+                    "4" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.game_menu_idx = 3;
+                        st.game_mode = GameMode::Exile98;
+                        st.set_status("EXILE-98 | WASD:移動 Z/SPC:斬撃 X/SHF:回避 C:炎 V:氷 1/2:瓶 E:装備", Color::Yellow);
+                        render(&st);
+                    }
                     "Enter" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
@@ -3007,9 +3029,13 @@ mod app {
                                 st.game_mode = GameMode::RogueNeo;
                                 st.set_status("ROGUE-98 NEO | 矢印/hjkl:移動  1/2/3:スキル  q:薬  >:階段", Color::Green);
                             }
-                            _ => {
+                            2 => {
                                 st.game_mode = GameMode::Action98;
                                 st.set_status("ACTION-98 | WASD/矢印:移動  Space/Z:斬撃  Shift/X:回避  C:魔法", Color::Green);
+                            }
+                            _ => {
+                                st.game_mode = GameMode::Exile98;
+                                st.set_status("EXILE-98 | WASD:移動 Z/SPC:斬撃 X/SHF:回避 C:炎 V:氷 1/2:瓶 E:装備", Color::Yellow);
                             }
                         }
                         render(&st);
@@ -3159,6 +3185,59 @@ mod app {
                     save_setting(ACTION_98_BEST_STORAGE, &st.action_98.best_wave.to_string());
                     draw_canvas(&st);
                 }
+                GameMode::Exile98 => {
+                    let mut st = state.borrow_mut();
+                    match key.as_str() {
+                        "Escape" => {
+                            ev.prevent_default();
+                            st.exile_98.input = Default::default();
+                            st.game_mode = GameMode::Menu;
+                            st.set_status("GAMES | ↑↓/1-4/ENTER で選択 / ESCでメニュー", Color::Green);
+                            render(&st);
+                            return;
+                        }
+                        "ArrowUp" | "w" | "W" => { ev.prevent_default(); st.exile_98.input.up = true; }
+                        "ArrowDown" | "s" | "S" => { ev.prevent_default(); st.exile_98.input.down = true; }
+                        "ArrowLeft" | "a" | "A" => { ev.prevent_default(); st.exile_98.input.left = true; }
+                        "ArrowRight" | "d" | "D" => { ev.prevent_default(); st.exile_98.input.right = true; }
+                        " " | "z" | "Z" => {
+                            ev.prevent_default();
+                            st.exile_98.input.attack = true;
+                            st.exile_98.trigger_attack();
+                        }
+                        "Shift" | "x" | "X" => { ev.prevent_default(); st.exile_98.trigger_roll(); }
+                        "c" | "C" => { ev.prevent_default(); st.exile_98.trigger_fireball(); }
+                        "v" | "V" => { ev.prevent_default(); st.exile_98.trigger_frostwave(); }
+                        "e" | "E" => { ev.prevent_default(); st.exile_98.try_pickup_loot(); }
+                        "1" => {
+                            ev.prevent_default();
+                            if !st.exile_98.perk_choices.is_empty() {
+                                st.exile_98.choose_perk(0);
+                            } else {
+                                st.exile_98.use_life_flask();
+                            }
+                        }
+                        "2" => {
+                            ev.prevent_default();
+                            if !st.exile_98.perk_choices.is_empty() {
+                                st.exile_98.choose_perk(1);
+                            } else {
+                                st.exile_98.use_mana_flask();
+                            }
+                        }
+                        "3" => {
+                            ev.prevent_default();
+                            st.exile_98.choose_perk(2);
+                        }
+                        "r" | "R" | "Enter" if st.exile_98.game_over || key == "r" || key == "R" => {
+                            ev.prevent_default();
+                            st.exile_98.restart(js_sys::Date::now() as u32);
+                        }
+                        _ => {}
+                    }
+                    save_setting(EXILE_98_BEST_STORAGE, &st.exile_98.best_wave.to_string());
+                    draw_canvas(&st);
+                }
             }
             return;
         }
@@ -3172,14 +3251,25 @@ mod app {
 
     fn handle_global_keyup(state: &Rc<RefCell<AppState>>, ev: &KeyboardEvent) {
         let mut st = state.borrow_mut();
-        if st.screen != ScreenId::Games || st.game_mode != GameMode::Action98 {
+        if st.screen != ScreenId::Games {
             return;
         }
-        match ev.key().as_str() {
-            "ArrowUp" | "w" | "W" => st.action_98.input.up = false,
-            "ArrowDown" | "s" | "S" => st.action_98.input.down = false,
-            "ArrowLeft" | "a" | "A" => st.action_98.input.left = false,
-            "ArrowRight" | "d" | "D" => st.action_98.input.right = false,
+        match st.game_mode {
+            GameMode::Action98 => match ev.key().as_str() {
+                "ArrowUp" | "w" | "W" => st.action_98.input.up = false,
+                "ArrowDown" | "s" | "S" => st.action_98.input.down = false,
+                "ArrowLeft" | "a" | "A" => st.action_98.input.left = false,
+                "ArrowRight" | "d" | "D" => st.action_98.input.right = false,
+                _ => {}
+            },
+            GameMode::Exile98 => match ev.key().as_str() {
+                "ArrowUp" | "w" | "W" => st.exile_98.input.up = false,
+                "ArrowDown" | "s" | "S" => st.exile_98.input.down = false,
+                "ArrowLeft" | "a" | "A" => st.exile_98.input.left = false,
+                "ArrowRight" | "d" | "D" => st.exile_98.input.right = false,
+                " " | "z" | "Z" => st.exile_98.input.attack = false,
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -3249,6 +3339,13 @@ mod app {
                         s.action_98.step(dt);
                         if s.action_98.best_wave > prev_best {
                             save_setting(ACTION_98_BEST_STORAGE, &s.action_98.best_wave.to_string());
+                        }
+                        draw_canvas(&s);
+                    } else if s.screen == ScreenId::Games && s.game_mode == GameMode::Exile98 {
+                        let prev_best = s.exile_98.best_wave;
+                        s.exile_98.step(dt);
+                        if s.exile_98.best_wave > prev_best {
+                            save_setting(EXILE_98_BEST_STORAGE, &s.exile_98.best_wave.to_string());
                         }
                         draw_canvas(&s);
                     } else if s.screen == ScreenId::Bbs && s.bbs_auto_enabled && !s.bbs_ai_generating {
