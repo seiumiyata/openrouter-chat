@@ -485,6 +485,7 @@ impl BbsStore {
         );
 
         crate::bbs_extra_seed::append_extra_posts(&mut s);
+        crate::bbs_long_seed::append_long_posts(&mut s);
         s
     }
 
@@ -597,6 +598,7 @@ impl BbsStore {
         &self,
         thread_id: u32,
         persona: &crate::bbs_personas::Persona,
+        user_handle: &str,
     ) -> Option<String> {
         let thread = self.thread(thread_id)?;
         let board_name = BOARDS
@@ -604,22 +606,33 @@ impl BbsStore {
             .map(|(n, _)| *n)
             .unwrap_or("雑談");
         let mut out = format!("ボード: {board_name}\nスレッド: {}\n\n", thread.title);
-        let recent: Vec<&BbsPost> = thread.posts.iter().rev().take(10).rev().collect();
+        let recent: Vec<&BbsPost> = thread.posts.iter().rev().take(12).rev().collect();
         for post in &recent {
             out.push_str(&format!("#{} {}:\n{}\n\n", post.id, post.author, post.body));
         }
-        let friend_hit = recent
+        let clean_user = user_handle.trim();
+        let user_hit = if !clean_user.is_empty() {
+            recent.iter().rev().find(|p| p.author == clean_user || p.author == "YOU")
+        } else {
+            None
+        };
+        if let Some(up) = user_hit {
+            out.push_str(&format!(
+                "（★重要: ユーザー「{}」が #{} で発言しています！最優先で >>{} を引用し、話の内容をしっかり拾って丁寧に返答してください）\n",
+                up.author, up.id, up.id
+            ));
+        } else if let Some(fp) = recent
             .iter()
             .rev()
-            .find(|p| persona.friends.contains(&p.author.as_str()));
-        if let Some(fp) = friend_hit {
+            .find(|p| persona.friends.contains(&p.author.as_str()))
+        {
             out.push_str(&format!(
                 "（仲の良い住人「{}」が #{} で発言しています。自然に >>{} で絡んでもOKです）\n",
                 fp.author, fp.id, fp.id
             ));
         }
         out.push_str(
-            "この流れに自然に混ざって、1つだけ返信を書いてください（2〜4行程度、本文のみ）。",
+            "この流れに自然に混ざって、パソコン通信・草の根BBSらしい読み応えのある返信を1つ書いてください（挨拶・引用・複数段落・結びを含む6〜14行程度、本文のみ）。",
         );
         Some(out)
     }
@@ -651,7 +664,7 @@ BODY: 最初の書き込み本文（2〜4行程度）",
 }
 
 /// Maximum posts allowed in a single thread before auto-BBS stops posting there.
-pub const MAX_POSTS_PER_THREAD: usize = 100;
+pub const MAX_POSTS_PER_THREAD: usize = 250;
 
 /// Maximum threads per board kept by auto-BBS (users can always create more manually).
 pub const MAX_AUTO_THREADS_PER_BOARD: usize = 20;
@@ -687,13 +700,27 @@ pub fn sanitize_bbs_text(raw: &str) -> Option<String> {
     {
         return None;
     }
-    // Keep posts compact for the 80x25 PC-98 BBS grid.
-    let lines: Vec<&str> = trimmed
-        .lines()
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty())
-        .take(6)
-        .collect();
+    // Preserve paragraph breaks (at most one consecutive blank line) and allow long-form PC-98 BBS posts.
+    let mut lines: Vec<&str> = Vec::new();
+    let mut prev_blank = true;
+    for raw_line in trimmed.lines() {
+        let l = raw_line.trim_end();
+        if l.trim().is_empty() {
+            if !prev_blank {
+                lines.push("");
+                prev_blank = true;
+            }
+        } else {
+            lines.push(l);
+            prev_blank = false;
+        }
+        if lines.len() >= 20 {
+            break;
+        }
+    }
+    while lines.last() == Some(&"") {
+        lines.pop();
+    }
     if lines.is_empty() {
         return None;
     }
@@ -812,8 +839,29 @@ mod tests {
         let mut store = BbsStore::seeded();
         let tid = store.create_thread(0, "FM音源の話", "KAZU-98", "OPNAは名機だね");
         let msx = &crate::bbs_personas::PERSONAS[1]; // MSXおじさん (friend of KAZU-98)
-        let ctx = store.build_persona_reply_context(tid, msx).unwrap();
+        let ctx = store.build_persona_reply_context(tid, msx, "TESTUSER").unwrap();
         assert!(ctx.contains("KAZU-98"));
         assert!(ctx.contains(">>1"));
+    }
+
+    #[test]
+    fn persona_reply_context_prioritizes_user_comments() {
+        let mut store = BbsStore::seeded();
+        let tid = store.create_thread(0, "FM音源の話", "KAZU-98", "OPNAは名機だね");
+        store.thread_mut(tid).unwrap().add_post("SEI", "私はOPNの音が一番好きです");
+        let msx = &crate::bbs_personas::PERSONAS[1];
+        let ctx = store.build_persona_reply_context(tid, msx, "SEI").unwrap();
+        assert!(ctx.contains("ユーザー「SEI」"));
+        assert!(ctx.contains("最優先で >>2"));
+    }
+
+    #[test]
+    fn sanitize_preserves_paragraphs_and_long_posts() {
+        let raw = "こんばんは。\n\n> OPNAは名機\n本当にそうですよね。\n\n\nまた書きます。";
+        let clean = sanitize_bbs_text(raw).unwrap();
+        assert_eq!(
+            clean,
+            "こんばんは。\n\n> OPNAは名機\n本当にそうですよね。\n\nまた書きます。"
+        );
     }
 }

@@ -1,6 +1,7 @@
 mod action_98;
 mod bbs;
 mod bbs_extra_seed;
+mod bbs_long_seed;
 mod bbs_personas;
 mod client;
 mod exile_98;
@@ -2232,8 +2233,24 @@ mod app {
                 return;
             }
 
+            let user_handle = st.bbs_handle.clone();
+            let recent_user_threads: Vec<u32> = st
+                .bbs
+                .threads
+                .iter()
+                .filter(|t| {
+                    t.posts.len() < MAX_POSTS_PER_THREAD
+                        && t.posts.iter().rev().take(8).any(|p| {
+                            (!user_handle.trim().is_empty() && p.author == user_handle.trim())
+                                || p.author == "YOU"
+                        })
+                })
+                .map(|t| t.id)
+                .collect();
+
             // Decide target board & thread:
-            // - If manual F7 inside a thread, 80% chance to reply right there.
+            // - If manual F7 inside a thread, 85% chance to reply right there.
+            // - If the user recently posted in a thread, 60% chance for a resident to jump in and reply.
             // - Otherwise pick a random resident & their preferred board across the whole BBS.
             let use_biased = bias_thread_id.is_some()
                 && (is_manual && (next_rand(&mut st.bbs_auto_rng) % 100) < 85
@@ -2243,6 +2260,15 @@ mod app {
                 && let Some(tid) = bias_thread_id
                 && let Some(t) = st.bbs.thread(tid)
                 && t.posts.len() < MAX_POSTS_PER_THREAD
+            {
+                let b = t.board_idx;
+                let p = pick_persona(&mut st.bbs_auto_rng, Some(b));
+                (p, b, ActionKind::Reply(tid))
+            } else if !recent_user_threads.is_empty()
+                && (next_rand(&mut st.bbs_auto_rng) % 100) < 60
+                && let Some(&tid) = recent_user_threads
+                    .get((next_rand(&mut st.bbs_auto_rng) as usize) % recent_user_threads.len())
+                && let Some(t) = st.bbs.thread(tid)
             {
                 let b = t.board_idx;
                 let p = pick_persona(&mut st.bbs_auto_rng, Some(b));
@@ -2273,7 +2299,7 @@ mod app {
             };
 
             let user_prompt = match action {
-                ActionKind::Reply(tid) => match st.bbs.build_persona_reply_context(tid, persona) {
+                ActionKind::Reply(tid) => match st.bbs.build_persona_reply_context(tid, persona, &user_handle) {
                     Some(c) => c,
                     None => return,
                 },
