@@ -1,0 +1,22 @@
+{
+  "name": "TASK-98 — タスク管理",
+  "short_name": "TASK-98",
+  "description": "二重管理ゼロの高速タスク管理 PWA（Cloudflare D1 クラウド同期対応）",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#0d1117",
+  "icons": [
+    {
+      "src": "../icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "../icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

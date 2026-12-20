@@ -660,6 +660,14 @@ mod app {
             let line = format!(" {marker} {}  {}", pad_right_cols(title, 18), desc);
             buf.put_field(row, 12, 56, &line, fg, bg);
         }
+        buf.put_field(
+            17,
+            12,
+            56,
+            "   6. TASK-98        タスク管理PWA (D1クラウド同期)",
+            Color::Yellow,
+            Color::Black,
+        );
 
         buf.draw_box(
             19,
@@ -2861,6 +2869,10 @@ mod app {
                         state.borrow_mut().menu_idx = n - 1;
                         navigate_to(state, *target);
                     }
+                }
+                "6" => {
+                    ev.prevent_default();
+                    let _ = js_sys::eval("window.location.href='./tasks/'");
                 }
                 _ => {}
             }

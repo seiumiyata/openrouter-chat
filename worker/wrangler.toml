@@ -12,6 +12,12 @@ ALLOWED_ORIGINS = "https://seiumiyata.github.io,http://localhost:8080,http://127
 binding = "AUTH_KV"
 id = "593c9eadf1fa4848b0f9ce845440382e"
 
+# マルチデバイス同期用タスクリスト D1 データベース
+[[d1_databases]]
+binding = "TASKS_DB"
+database_name = "openrouter-tasks-db"
+database_id = "2d114e59-ee7b-4ebd-be7d-c8093940de67"
+
 # Secrets (wrangler secret put で登録):
 #   OPENROUTER_API_KEY
 #   APP_ACCESS_TOKEN

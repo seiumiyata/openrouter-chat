@@ -28,7 +28,7 @@ function corsHeaders(request, env) {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Vary", "Origin");
   }
-  headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
   headers.set(
     "Access-Control-Allow-Headers",
     "Content-Type, Authorization, X-App-Token"
@@ -163,6 +163,7 @@ export default {
           hasKey: Boolean((env.OPENROUTER_API_KEY || "").trim()),
           tokenRequired: Boolean((env.APP_ACCESS_TOKEN || "").trim()),
           globalRateLimit: Boolean(env.AUTH_KV),
+          tasksDb: Boolean(env.TASKS_DB),
         },
         200,
         cors
@@ -224,6 +225,22 @@ export default {
       return jsonResponse({ ok: true }, 200, cors);
     }
 
+    // --- Task Manager API (Cloudflare D1) ---
+    if (url.pathname === "/api/tasks" || url.pathname.startsWith("/api/tasks/")) {
+      if (!env.TASKS_DB) {
+        return jsonResponse({ error: "TASKS_DB D1 binding is not configured" }, 500, cors);
+      }
+      try {
+        return await handleTasksApi(request, env.TASKS_DB, url.pathname, cors);
+      } catch (err) {
+        return jsonResponse(
+          { error: String((err && err.message) || err || "Task API error") },
+          500,
+          cors
+        );
+      }
+    }
+
     const apiKey = (env.OPENROUTER_API_KEY || "").trim();
     if (!apiKey) {
       return jsonResponse(
@@ -281,3 +298,289 @@ export default {
     return jsonResponse({ error: "Not found" }, 404, cors);
   },
 };
+
+// ---------------- Task Manager D1 Helpers ----------------
+
+function normalizeTags(raw) {
+  if (Array.isArray(raw)) {
+    return Array.from(
+      new Set(raw.map((t) => String(t).trim().replace(/^#/, "")).filter(Boolean))
+    ).slice(0, 12);
+  }
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return normalizeTags(parsed);
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function clamp1to3(val, fallback) {
+  const n = Number(val);
+  if (n === 1 || n === 2 || n === 3) return n;
+  return fallback;
+}
+
+function normalizeDateOrNull(val) {
+  if (val === null || val === undefined || val === "") return null;
+  const s = String(val).trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+
+function rowToTask(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    status: row.status === "done" ? "done" : "todo",
+    target_date: row.target_date || null,
+    priority: clamp1to3(row.priority, 2),
+    weight: clamp1to3(row.weight, 1),
+    tags: normalizeTags(row.tags),
+    created_at: row.created_at,
+    completed_at: row.completed_at || null,
+    updated_at: row.updated_at,
+  };
+}
+
+async function handleTasksApi(request, db, pathname, cors) {
+  const method = request.method;
+  const nowIso = new Date().toISOString();
+
+  // GET /api/tasks
+  if (pathname === "/api/tasks" && method === "GET") {
+    const res = await db
+      .prepare("SELECT * FROM tasks ORDER BY priority ASC, created_at DESC")
+      .all();
+    return jsonResponse({ tasks: (res.results || []).map(rowToTask) }, 200, cors);
+  }
+
+  // POST /api/tasks (create or upsert by id for Undo / sync safety)
+  if (pathname === "/api/tasks" && method === "POST") {
+    const body = await request.json();
+    const title = String(body.title || "").trim();
+    if (!title) {
+      return jsonResponse({ error: "title is required" }, 400, cors);
+    }
+    const id = String(body.id || crypto.randomUUID()).trim();
+    const status = body.status === "done" ? "done" : "todo";
+    const target_date = normalizeDateOrNull(body.target_date);
+    const priority = clamp1to3(body.priority, 2);
+    const weight = clamp1to3(body.weight, 1);
+    const tags = normalizeTags(body.tags);
+    const created_at = String(body.created_at || nowIso);
+    const completed_at =
+      status === "done" ? String(body.completed_at || nowIso) : null;
+    const updated_at = nowIso;
+
+    await db
+      .prepare(
+        `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, created_at, completed_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(id) DO UPDATE SET
+           title = excluded.title,
+           status = excluded.status,
+           target_date = excluded.target_date,
+           priority = excluded.priority,
+           weight = excluded.weight,
+           tags = excluded.tags,
+           completed_at = excluded.completed_at,
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        id,
+        title,
+        status,
+        target_date,
+        priority,
+        weight,
+        JSON.stringify(tags),
+        created_at,
+        completed_at,
+        updated_at
+      )
+      .run();
+
+    const row = await db.prepare("SELECT * FROM tasks WHERE id = ?1").bind(id).first();
+    return jsonResponse({ task: rowToTask(row) }, 201, cors);
+  }
+
+  // POST /api/tasks/bulk-overdue { today: "YYYY-MM-DD", action: "carry" | "return" }
+  if (pathname === "/api/tasks/bulk-overdue" && method === "POST") {
+    const body = await request.json();
+    const today = normalizeDateOrNull(body.today);
+    const action = body.action === "return" ? "return" : "carry";
+    if (!today) {
+      return jsonResponse({ error: "today (YYYY-MM-DD) is required" }, 400, cors);
+    }
+    const newDate = action === "carry" ? today : null;
+    const res = await db
+      .prepare(
+        `UPDATE tasks
+         SET target_date = ?1, updated_at = ?2
+         WHERE status = 'todo' AND target_date IS NOT NULL AND target_date < ?3`
+      )
+      .bind(newDate, nowIso, today)
+      .run();
+    return jsonResponse(
+      { ok: true, changes: (res.meta && res.meta.changes) || 0 },
+      200,
+      cors
+    );
+  }
+
+  // POST /api/tasks/import { tasks: [...], mode: "merge" | "replace" }
+  if (pathname === "/api/tasks/import" && method === "POST") {
+    const body = await request.json();
+    const items = Array.isArray(body.tasks) ? body.tasks : [];
+    const mode = body.mode === "replace" ? "replace" : "merge";
+
+    if (mode === "replace") {
+      await db.prepare("DELETE FROM tasks").run();
+    }
+
+    const stmts = [];
+    for (const raw of items) {
+      const title = String((raw && raw.title) || "").trim();
+      if (!title) continue;
+      const id = String(raw.id || crypto.randomUUID()).trim();
+      const status = raw.status === "done" ? "done" : "todo";
+      const target_date = normalizeDateOrNull(raw.target_date);
+      const priority = clamp1to3(raw.priority, 2);
+      const weight = clamp1to3(raw.weight, 1);
+      const tags = normalizeTags(raw.tags);
+      const created_at = String(raw.created_at || nowIso);
+      const completed_at =
+        status === "done" ? String(raw.completed_at || nowIso) : null;
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, created_at, completed_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO UPDATE SET
+               title = excluded.title,
+               status = excluded.status,
+               target_date = excluded.target_date,
+               priority = excluded.priority,
+               weight = excluded.weight,
+               tags = excluded.tags,
+               completed_at = excluded.completed_at,
+               updated_at = excluded.updated_at`
+          )
+          .bind(
+            id,
+            title,
+            status,
+            target_date,
+            priority,
+            weight,
+            JSON.stringify(tags),
+            created_at,
+            completed_at,
+            nowIso
+          )
+      );
+    }
+
+    for (let i = 0; i < stmts.length; i += 50) {
+      await db.batch(stmts.slice(i, i + 50));
+    }
+
+    const all = await db
+      .prepare("SELECT * FROM tasks ORDER BY priority ASC, created_at DESC")
+      .all();
+    return jsonResponse(
+      { ok: true, imported: stmts.length, tasks: (all.results || []).map(rowToTask) },
+      200,
+      cors
+    );
+  }
+
+  // Item routes: /api/tasks/:id
+  const idMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
+  if (idMatch) {
+    const id = decodeURIComponent(idMatch[1]);
+
+    if (method === "PATCH" || method === "PUT") {
+      const existing = await db
+        .prepare("SELECT * FROM tasks WHERE id = ?1")
+        .bind(id)
+        .first();
+      if (!existing) {
+        return jsonResponse({ error: "Task not found" }, 404, cors);
+      }
+      const body = await request.json();
+      const title =
+        body.title !== undefined ? String(body.title).trim() : existing.title;
+      if (!title) {
+        return jsonResponse({ error: "title cannot be empty" }, 400, cors);
+      }
+      const status =
+        body.status !== undefined
+          ? body.status === "done"
+            ? "done"
+            : "todo"
+          : existing.status;
+      const target_date =
+        body.target_date !== undefined
+          ? normalizeDateOrNull(body.target_date)
+          : existing.target_date;
+      const priority =
+        body.priority !== undefined
+          ? clamp1to3(body.priority, existing.priority)
+          : existing.priority;
+      const weight =
+        body.weight !== undefined
+          ? clamp1to3(body.weight, existing.weight)
+          : existing.weight;
+      const tags =
+        body.tags !== undefined
+          ? normalizeTags(body.tags)
+          : normalizeTags(existing.tags);
+      let completed_at = existing.completed_at;
+      if (body.completed_at !== undefined) {
+        completed_at = body.completed_at ? String(body.completed_at) : null;
+      } else if (status === "done" && existing.status !== "done") {
+        completed_at = nowIso;
+      } else if (status === "todo") {
+        completed_at = null;
+      }
+
+      await db
+        .prepare(
+          `UPDATE tasks
+           SET title = ?1, status = ?2, target_date = ?3, priority = ?4, weight = ?5,
+               tags = ?6, completed_at = ?7, updated_at = ?8
+           WHERE id = ?9`
+        )
+        .bind(
+          title,
+          status,
+          target_date,
+          priority,
+          weight,
+          JSON.stringify(tags),
+          completed_at,
+          nowIso,
+          id
+        )
+        .run();
+
+      const updated = await db
+        .prepare("SELECT * FROM tasks WHERE id = ?1")
+        .bind(id)
+        .first();
+      return jsonResponse({ task: rowToTask(updated) }, 200, cors);
+    }
+
+    if (method === "DELETE") {
+      await db.prepare("DELETE FROM tasks WHERE id = ?1").bind(id).run();
+      return jsonResponse({ ok: true, id }, 200, cors);
+    }
+  }
+
+  return jsonResponse({ error: "Not found" }, 404, cors);
+}
+
