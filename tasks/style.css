@@ -715,3 +715,128 @@ kbd {
     justify-content: space-between;
   }
 }
+
+/* AI Toolbar & Suggestion Bar */
+.ai-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.ai-toolbar .btn {
+  border-color: rgba(129, 140, 248, 0.35);
+  color: #c7d2fe;
+}
+.ai-toolbar .btn:hover {
+  border-color: var(--indigo);
+  background: rgba(129, 140, 248, 0.14);
+}
+.ai-auto-toggle {
+  margin-left: auto;
+  color: var(--muted);
+}
+.ai-suggest-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin: -6px 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(129, 140, 248, 0.4);
+  background: rgba(129, 140, 248, 0.1);
+  color: #e0e7ff;
+}
+.ai-suggest-bar span {
+  flex: 1;
+}
+
+.ai-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+.ai-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  cursor: pointer;
+}
+.ai-check-item input {
+  margin-top: 3px;
+}
+.ai-check-body {
+  flex: 1;
+}
+.ai-check-reason {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.ai-review-output {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.modal-card textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+/* Weekly Repeat Weekday Picker */
+.weekday-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.day-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  color: var(--muted);
+}
+.day-pill input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.day-pill:has(input:checked) {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.pill.repeat {
+  color: #c7d2fe;
+  border-color: rgba(129, 140, 248, 0.45);
+  background: rgba(129, 140, 248, 0.12);
+}
+

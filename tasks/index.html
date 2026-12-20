@@ -81,6 +81,24 @@
         <button type="submit" class="btn primary add-submit">追加</button>
       </form>
 
+      <!-- Live AI Autocomplete Suggestion (opt-in) -->
+      <div id="ai-suggest-bar" class="ai-suggest-bar hidden" aria-live="polite">
+        <span id="ai-suggest-text" class="small"></span>
+        <button type="button" id="ai-suggest-apply" class="btn small primary">適用</button>
+        <button type="button" id="ai-suggest-dismiss" class="btn small ghost">×</button>
+      </div>
+
+      <!-- Compact AI Toolbar -->
+      <div id="ai-toolbar" class="ai-toolbar">
+        <button type="button" id="btn-ai-plan" class="btn small ghost" title="キーボード: g">✦ 今日の提案 (g)</button>
+        <button type="button" id="btn-ai-breakdown" class="btn small ghost" title="選択タスクを分解 / キーボード: b">✦ 分解 (b)</button>
+        <button type="button" id="btn-ai-extract" class="btn small ghost" title="メモから一括抽出 / キーボード: i">✦ メモ抽出 (i)</button>
+        <label class="chip-toggle ai-auto-toggle" title="入力中にタグ・優先度・重さを自動提案">
+          <input id="toggle-ai-suggest" type="checkbox" />
+          <span>自動補完</span>
+        </label>
+      </div>
+
       <!-- Today / Master View -->
       <section id="view-list" class="view-section">
         <div id="master-filters" class="filter-bar hidden">
@@ -129,6 +147,22 @@
             </div>
             <div id="tag-stats" class="tag-stats"></div>
           </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>✦ AI ふりかえりレポート</h2>
+            <button type="button" id="btn-ai-review" class="btn small primary">レポート生成</button>
+          </div>
+          <div id="ai-review-output" class="ai-review-output muted small">ボタンを押すと、この期間の完了ログから傾向・強み・来週の改善案を短くまとめます。</div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>↻ 毎週タスク候補（履歴から自動検出）</h2>
+            <span class="muted small">同じ曜日に2回以上完了したタスクを自動提案</span>
+          </div>
+          <div id="repeat-suggestions" class="tag-stats"></div>
         </div>
       </section>
     </main>
@@ -184,6 +218,18 @@
           <input id="edit-date" type="date" />
         </label>
       </div>
+      <div class="field">
+        <span>毎週の繰り返し（指定した曜日に自動で Today へ補充）</span>
+        <div id="edit-repeat-days" class="weekday-picker">
+          <label class="day-pill"><input type="checkbox" value="0" /><span>日</span></label>
+          <label class="day-pill"><input type="checkbox" value="1" /><span>月</span></label>
+          <label class="day-pill"><input type="checkbox" value="2" /><span>火</span></label>
+          <label class="day-pill"><input type="checkbox" value="3" /><span>水</span></label>
+          <label class="day-pill"><input type="checkbox" value="4" /><span>木</span></label>
+          <label class="day-pill"><input type="checkbox" value="5" /><span>金</span></label>
+          <label class="day-pill"><input type="checkbox" value="6" /><span>土</span></label>
+        </div>
+      </div>
       <div class="modal-actions">
         <button type="submit" class="btn primary">保存</button>
         <button type="button" id="edit-cancel" class="btn ghost">キャンセル (Esc)</button>
@@ -222,10 +268,53 @@
         <div><kbd>z</kbd></div><div>直前の操作を元に戻す（Undo）</div>
         <div><kbd>Tab</kbd></div><div>ビュー切替（Today→Master→Log）</div>
         <div><kbd>r</kbd></div><div>Overdueタスクを一括整理</div>
+        <div><kbd>g</kbd> / <kbd>b</kbd> / <kbd>i</kbd></div><div>AI今日の提案 / 自動分解 / メモ抽出</div>
       </div>
       <p class="muted small">インライン入力例: <code>見積書作成 #営業 !1 w2</code>（<code>#タグ</code> / <code>!1〜!3</code> / <code>w1〜w3</code>）</p>
       <div class="modal-actions">
         <button type="button" id="help-close" class="btn primary">閉じる (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI Daily Plan Modal (g) -->
+  <div id="ai-plan-modal" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <h2>✦ AI 今日やること提案</h2>
+      <p id="ai-plan-summary" class="muted small"></p>
+      <div id="ai-plan-list" class="ai-check-list"></div>
+      <div class="modal-actions">
+        <button type="button" id="ai-plan-apply" class="btn primary">チェック分をTodayへ追加</button>
+        <button type="button" id="ai-plan-close" class="btn ghost">閉じる (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI Breakdown Modal (b) -->
+  <div id="ai-breakdown-modal" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <h2>✦ AI タスク自動分解</h2>
+      <p id="ai-breakdown-target" class="muted small"></p>
+      <div id="ai-breakdown-list" class="ai-check-list"></div>
+      <div class="modal-actions">
+        <button type="button" id="ai-breakdown-apply" class="btn primary">チェック分を追加</button>
+        <button type="button" id="ai-breakdown-close" class="btn ghost">閉じる (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI Extract from Notes Modal (i) -->
+  <div id="ai-extract-modal" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <h2>✦ 雑メモからタスク一括抽出</h2>
+      <textarea id="ai-extract-input" rows="5" placeholder="会議メモ・チャット・メールの文章をそのまま貼り付けてください..."></textarea>
+      <div class="modal-actions">
+        <button type="button" id="ai-extract-run" class="btn primary">AIで抽出</button>
+        <button type="button" id="ai-extract-close" class="btn ghost">閉じる (Esc)</button>
+      </div>
+      <div id="ai-extract-list" class="ai-check-list"></div>
+      <div id="ai-extract-apply-row" class="modal-actions hidden">
+        <button type="button" id="ai-extract-apply" class="btn primary">チェック分を一括登録</button>
       </div>
     </div>
   </div>

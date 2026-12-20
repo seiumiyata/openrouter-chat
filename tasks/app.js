@@ -5,6 +5,10 @@
   const LS_TASKS_KEY = 'task98_tasks_cache_v1';
   const LS_PROXY_KEY = 'openrouter_proxy_url';
   const LS_TOKEN_KEY = 'openrouter_proxy_token';
+  const LS_AI_SUGGEST_KEY = 'task98_ai_suggest_enabled';
+  const AI_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
+  const AI_FALLBACK_MODEL = 'openrouter/free';
+  const WEEKDAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
 
   const state = {
     tasks: [],
@@ -20,6 +24,12 @@
     offlineMode: false,
     editingId: null,
     toastTimer: null,
+    aiSuggestEnabled: false,
+    aiSuggestTimer: null,
+    aiSuggestResult: null,
+    aiPlanItems: [],
+    aiBreakdownItems: [],
+    aiExtractItems: [],
   };
 
   // ---------- Helpers ----------
@@ -177,10 +187,15 @@
     try {
       const data = await apiFetch('/api/tasks', { method: 'GET' });
       state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
+      const spawned = ensureRecurringToday();
       saveCache();
       setSyncBadge('ok', 'D1同期済');
       render();
-      if (showMsg) showToast(`クラウド同期完了 (${state.tasks.length}件)`);
+      if (spawned > 0) {
+        showToast(`定期タスク ${spawned}件を今日のリストに追加しました`);
+      } else if (showMsg) {
+        showToast(`クラウド同期完了 (${state.tasks.length}件)`);
+      }
     } catch (err) {
       if (err.status === 401) {
         setSyncBadge('err', '未認証');
@@ -510,6 +525,10 @@
         const tagsHtml = (t.tags || [])
           .map((tag) => `<span class="pill tag">#${escapeHtml(tag)}</span>`)
           .join('');
+        const repeatHtml =
+          Array.isArray(t.repeat_days) && t.repeat_days.length
+            ? `<span class="pill repeat">↻ ${t.repeat_days.map((d) => WEEKDAY_LABELS[d] || '').join('')}</span>`
+            : '';
         const dateHtml = isOver
           ? `<span class="pill overdue">${escapeHtml(t.target_date)} 期限超過</span>`
           : isToday && isMaster
@@ -522,7 +541,7 @@
             <button type="button" class="check-btn" data-action="done" title="完了 (Space / x)" aria-label="完了">✓</button>
             <div class="task-body" data-action="edit">
               <div class="task-title">${escapeHtml(t.title)}</div>
-              <div class="task-meta">${dateHtml}${tagsHtml}</div>
+              <div class="task-meta">${dateHtml}${repeatHtml}${tagsHtml}</div>
             </div>
             <div class="task-controls">
               <button type="button" class="mini-btn p${t.priority}" data-action="prio" title="優先度変更 (1/2/3)">${pLabel}</button>
@@ -648,6 +667,8 @@
           )
           .join('')
       : '<div class="muted small">データがありません。</div>';
+
+    renderRepeatSuggestions();
   }
 
   // ---------- Modals ----------
@@ -677,6 +698,10 @@
     $('edit-priority').value = String(t.priority);
     $('edit-weight').value = String(t.weight);
     $('edit-date').value = t.target_date || '';
+    const rset = new Set(Array.isArray(t.repeat_days) ? t.repeat_days : []);
+    document.querySelectorAll('#edit-repeat-days input[type="checkbox"]').forEach((cb) => {
+      cb.checked = rset.has(Number(cb.value));
+    });
     $('edit-modal').classList.remove('hidden');
     setTimeout(() => $('edit-title-input').focus(), 20);
   }
@@ -708,7 +733,10 @@
       !$('login-overlay').classList.contains('hidden') ||
       !$('edit-modal').classList.contains('hidden') ||
       !$('overdue-modal').classList.contains('hidden') ||
-      !$('help-modal').classList.contains('hidden')
+      !$('help-modal').classList.contains('hidden') ||
+      !$('ai-plan-modal').classList.contains('hidden') ||
+      !$('ai-breakdown-modal').classList.contains('hidden') ||
+      !$('ai-extract-modal').classList.contains('hidden')
     );
   }
 
@@ -756,6 +784,460 @@
     } catch (err) {
       showToast(`インポート失敗: ${err.message}`);
     }
+  }
+
+  // ---------- Weekly Recurring Tasks ----------
+
+  function ensureRecurringToday() {
+    const today = todayStr();
+    const dow = new Date().getDay();
+    const templates = state.tasks.filter(
+      (t) => Array.isArray(t.repeat_days) && t.repeat_days.includes(dow) && t.status === 'todo'
+    );
+    const seen = new Set();
+    let spawned = 0;
+
+    for (const tpl of templates) {
+      if (seen.has(tpl.title)) continue;
+      seen.add(tpl.title);
+      const existsToday = state.tasks.some(
+        (x) =>
+          x.title === tpl.title &&
+          (x.target_date === today || (x.status === 'done' && isoToLocalDate(x.completed_at) === today))
+      );
+      if (existsToday) continue;
+
+      if (!tpl.target_date) {
+        const now = new Date().toISOString();
+        const instance = {
+          id: uuid(),
+          title: tpl.title,
+          status: 'todo',
+          target_date: today,
+          priority: tpl.priority,
+          weight: tpl.weight,
+          tags: [...(tpl.tags || [])],
+          repeat_days: [],
+          created_at: now,
+          completed_at: null,
+          updated_at: now,
+        };
+        state.tasks.unshift(instance);
+        pushUpsert(instance);
+        spawned++;
+      }
+    }
+    return spawned;
+  }
+
+  function detectWeeklyCandidates() {
+    const buckets = new Map();
+    const existingRepeat = new Set(
+      state.tasks
+        .filter((t) => Array.isArray(t.repeat_days) && t.repeat_days.length > 0)
+        .map((t) => t.title)
+    );
+    for (const t of state.tasks) {
+      if (t.status !== 'done' || !t.completed_at) continue;
+      if (existingRepeat.has(t.title)) continue;
+      const d = new Date(t.completed_at);
+      if (Number.isNaN(d.getTime())) continue;
+      const dow = d.getDay();
+      const key = `${t.title}||${dow}`;
+      const cur = buckets.get(key) || { title: t.title, dow, count: 0, weight: t.weight || 1 };
+      cur.count += 1;
+      buckets.set(key, cur);
+    }
+    return Array.from(buckets.values())
+      .filter((x) => x.count >= 2)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+  }
+
+  function renderRepeatSuggestions() {
+    const wrap = $('repeat-suggestions');
+    const cands = detectWeeklyCandidates();
+    if (!cands.length) {
+      wrap.innerHTML =
+        '<div class="muted small">まだ自動検出された毎週タスク候補はありません（タスク編集画面から曜日を手動で指定することもできます）。</div>';
+      return;
+    }
+    wrap.innerHTML = cands
+      .map(
+        (c) => `
+          <div class="tag-stat-row">
+            <span>↻ 毎${WEEKDAY_LABELS[c.dow]}曜: ${escapeHtml(c.title)} <span class="muted small">(${c.count}回完了)</span></span>
+            <button type="button" class="btn small primary" data-repeat-title="${escapeHtml(c.title)}" data-repeat-day="${c.dow}" data-repeat-weight="${c.weight}">定期登録</button>
+          </div>`
+      )
+      .join('');
+  }
+
+  function registerWeeklyTask(title, dow, weight) {
+    const now = new Date().toISOString();
+    const todayDow = new Date().getDay();
+    const tpl = {
+      id: uuid(),
+      title,
+      status: 'todo',
+      target_date: null,
+      priority: 2,
+      weight,
+      tags: ['定期'],
+      repeat_days: [dow],
+      created_at: now,
+      completed_at: null,
+      updated_at: now,
+    };
+    state.tasks.unshift(tpl);
+    pushUpsert(tpl);
+    if (dow === todayDow) ensureRecurringToday();
+    saveCache();
+    render();
+    showToast(`毎${WEEKDAY_LABELS[dow]}曜の定期タスクに登録しました: ${title}`);
+  }
+
+  // ---------- AI Assistant (OpenRouter via Worker Proxy) ----------
+
+  async function callAi(messages, maxTokens = 1200) {
+    if (state.offlineMode || !state.token) {
+      throw new Error('AI機能を使うにはログインしてください');
+    }
+    const models = [AI_MODEL, AI_FALLBACK_MODEL];
+    let lastErr = null;
+    for (const model of models) {
+      try {
+        const res = await apiFetch('/api/chat', {
+          method: 'POST',
+          body: JSON.stringify({
+            model,
+            messages,
+            stream: false,
+            temperature: 0.4,
+            max_tokens: maxTokens,
+            reasoning: { enabled: false },
+          }),
+        });
+        const txt = res && res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content;
+        if (txt && txt.trim()) return txt.trim();
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error('AI応答の取得に失敗しました');
+  }
+
+  function parseJsonLoose(raw) {
+    const stripped = String(raw || '')
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const objM = stripped.match(/\{[\s\S]*\}/);
+    const arrM = stripped.match(/\[[\s\S]*\]/);
+    const cand = objM && (!arrM || objM.index <= arrM.index) ? objM[0] : arrM ? arrM[0] : stripped;
+    return JSON.parse(cand);
+  }
+
+  // 1) Daily Plan (g)
+  async function runAiPlan() {
+    const today = todayStr();
+    const pool = state.tasks.filter((t) => t.status === 'todo' && t.target_date !== today);
+    if (!pool.length) {
+      return showToast('Master や期限超過の候補タスクがありません');
+    }
+    const recentDone = state.tasks.filter((t) => {
+      if (t.status !== 'done' || !t.completed_at) return false;
+      const d = isoToLocalDate(t.completed_at);
+      return d && d >= dateStrDaysAgo(6);
+    });
+    const avgWeight = Math.max(
+      3,
+      Math.round(recentDone.reduce((a, b) => a + (b.weight || 1), 0) / 7)
+    );
+    $('ai-plan-summary').textContent = 'AIが今日のキャパと優先度から候補を選んでいます...';
+    $('ai-plan-list').innerHTML = '';
+    $('ai-plan-modal').classList.remove('hidden');
+
+    const candidateText = pool
+      .slice(0, 40)
+      .map((t) => `- id:${t.id} | ${t.title} | !${t.priority} w${t.weight} ${t.target_date || '待機'}`)
+      .join('\n');
+
+    try {
+      const raw = await callAi([
+        { role: 'system', content: 'You output only valid JSON objects for Japanese task planning.' },
+        {
+          role: 'user',
+          content: `直近7日の平均消化ポイント: ${avgWeight}pt/日\n未完了候補タスク:\n${candidateText}\n\n今日のキャパに収まるおすすめ3〜5件を選び、JSONで返してください:\n{"summary":"ひとこと","items":[{"id":"タスクid","reason":"短い理由"}]}`,
+        },
+      ]);
+      const data = parseJsonLoose(raw);
+      const validIds = new Set(pool.map((t) => t.id));
+      state.aiPlanItems = (Array.isArray(data.items) ? data.items : []).filter((it) => validIds.has(it.id));
+      $('ai-plan-summary').textContent = data.summary || `おすすめ ${state.aiPlanItems.length}件（目安 ${avgWeight}pt/日）`;
+      $('ai-plan-list').innerHTML = state.aiPlanItems.length
+        ? state.aiPlanItems
+            .map((it) => {
+              const t = pool.find((x) => x.id === it.id);
+              return `
+                <label class="ai-check-item">
+                  <input type="checkbox" checked data-plan-id="${escapeHtml(it.id)}" />
+                  <div class="ai-check-body">
+                    <div>${escapeHtml(t ? t.title : it.id)} <span class="muted small">!${t ? t.priority : 2} w${t ? t.weight : 1}</span></div>
+                    <div class="ai-check-reason">${escapeHtml(it.reason || '')}</div>
+                  </div>
+                </label>`;
+            })
+            .join('')
+        : '<div class="muted small">適切な提案が見つかりませんでした。</div>';
+    } catch (err) {
+      $('ai-plan-summary').textContent = `エラー: ${err.message}`;
+    }
+  }
+
+  function applyAiPlan() {
+    const today = todayStr();
+    const ids = Array.from(document.querySelectorAll('#ai-plan-list input:checked')).map((el) => el.dataset.planId);
+    let count = 0;
+    for (const id of ids) {
+      const t = state.tasks.find((x) => x.id === id);
+      if (t) {
+        t.target_date = today;
+        t.updated_at = new Date().toISOString();
+        pushPatch(t.id, { target_date: today });
+        count++;
+      }
+    }
+    saveCache();
+    $('ai-plan-modal').classList.add('hidden');
+    render();
+    if (count) showToast(`${count}件をTodayへ追加しました`);
+  }
+
+  // 2) Breakdown (b)
+  async function runAiBreakdown() {
+    const t = state.tasks.find((x) => x.id === state.selectedId);
+    if (!t) return showToast('分解するタスクを選択してください');
+    $('ai-breakdown-target').textContent = `対象: 「${t.title}」を分解中...`;
+    $('ai-breakdown-list').innerHTML = '';
+    $('ai-breakdown-modal').classList.remove('hidden');
+
+    try {
+      const raw = await callAi([
+        { role: 'system', content: 'You output only valid JSON arrays of concise Japanese subtasks.' },
+        {
+          role: 'user',
+          content: `次のタスクを15〜30分で終わる具体的な小タスク 3〜6件 に分解してください。\nタスク: ${t.title}\nJSON配列のみで返してください:\n[{"title":"サブタスク名","weight":1}]`,
+        },
+      ]);
+      const arr = parseJsonLoose(raw);
+      state.aiBreakdownItems = (Array.isArray(arr) ? arr : []).filter((x) => x && x.title);
+      $('ai-breakdown-target').textContent = `対象: 「${t.title}」（チェックした項目を追加します）`;
+      $('ai-breakdown-list').innerHTML = state.aiBreakdownItems
+        .map(
+          (it, idx) => `
+            <label class="ai-check-item">
+              <input type="checkbox" checked data-bd-idx="${idx}" />
+              <div class="ai-check-body">${escapeHtml(it.title)} <span class="muted small">w${it.weight || 1}</span></div>
+            </label>`
+        )
+        .join('');
+    } catch (err) {
+      $('ai-breakdown-target').textContent = `エラー: ${err.message}`;
+    }
+  }
+
+  function applyAiBreakdown() {
+    const parent = state.tasks.find((x) => x.id === state.selectedId);
+    const idxs = Array.from(document.querySelectorAll('#ai-breakdown-list input:checked')).map((el) =>
+      Number(el.dataset.bdIdx)
+    );
+    const now = new Date().toISOString();
+    let count = 0;
+    for (const i of idxs) {
+      const it = state.aiBreakdownItems[i];
+      if (!it) continue;
+      const task = {
+        id: uuid(),
+        title: String(it.title).trim(),
+        status: 'todo',
+        target_date: parent ? parent.target_date : state.view === 'today' ? todayStr() : null,
+        priority: parent ? parent.priority : 2,
+        weight: it.weight === 2 || it.weight === 3 ? it.weight : 1,
+        tags: parent ? [...(parent.tags || [])] : [],
+        repeat_days: [],
+        created_at: now,
+        completed_at: null,
+        updated_at: now,
+      };
+      state.tasks.unshift(task);
+      pushUpsert(task);
+      count++;
+    }
+    saveCache();
+    $('ai-breakdown-modal').classList.add('hidden');
+    render();
+    if (count) showToast(`サブタスク ${count}件を追加しました`);
+  }
+
+  // 3) Extract from messy notes (i)
+  function openAiExtract() {
+    $('ai-extract-list').innerHTML = '';
+    $('ai-extract-apply-row').classList.add('hidden');
+    $('ai-extract-modal').classList.remove('hidden');
+    setTimeout(() => $('ai-extract-input').focus(), 20);
+  }
+
+  async function runAiExtract() {
+    const memo = $('ai-extract-input').value.trim();
+    if (!memo) return;
+    $('ai-extract-list').innerHTML = '<div class="muted small">AIがタスクを抽出中...</div>';
+    $('ai-extract-apply-row').classList.add('hidden');
+
+    try {
+      const raw = await callAi([
+        { role: 'system', content: 'You output only valid JSON arrays of extracted Japanese tasks.' },
+        {
+          role: 'user',
+          content: `今日の日付: ${todayStr()}\n以下のメモからやるべきタスクを抽出してください。\nメモ:\n${memo}\n\nJSON配列のみで返してください:\n[{"title":"タスク名","tags":["タグ"],"priority":2,"weight":1,"target_date":"YYYY-MM-DD または null"}]`,
+        },
+      ]);
+      const arr = parseJsonLoose(raw);
+      state.aiExtractItems = (Array.isArray(arr) ? arr : []).filter((x) => x && x.title);
+      if (!state.aiExtractItems.length) {
+        $('ai-extract-list').innerHTML = '<div class="muted small">タスクが見つかりませんでした。</div>';
+        return;
+      }
+      $('ai-extract-list').innerHTML = state.aiExtractItems
+        .map(
+          (it, idx) => `
+            <label class="ai-check-item">
+              <input type="checkbox" checked data-ex-idx="${idx}" />
+              <div class="ai-check-body">
+                <div>${escapeHtml(it.title)}</div>
+                <div class="ai-check-reason">!${it.priority || 2} w${it.weight || 1} ${it.target_date || '待機'} ${(it.tags || []).map((x) => '#' + x).join(' ')}</div>
+              </div>
+            </label>`
+        )
+        .join('');
+      $('ai-extract-apply-row').classList.remove('hidden');
+    } catch (err) {
+      $('ai-extract-list').innerHTML = `<div class="error-text">エラー: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function applyAiExtract() {
+    const idxs = Array.from(document.querySelectorAll('#ai-extract-list input:checked')).map((el) =>
+      Number(el.dataset.exIdx)
+    );
+    const now = new Date().toISOString();
+    let count = 0;
+    for (const i of idxs) {
+      const it = state.aiExtractItems[i];
+      if (!it) continue;
+      const task = {
+        id: uuid(),
+        title: String(it.title).trim(),
+        status: 'todo',
+        target_date: /^\d{4}-\d{2}-\d{2}$/.test(String(it.target_date || ''))
+          ? String(it.target_date)
+          : state.view === 'today'
+          ? todayStr()
+          : null,
+        priority: it.priority === 1 || it.priority === 3 ? it.priority : 2,
+        weight: it.weight === 2 || it.weight === 3 ? it.weight : 1,
+        tags: Array.isArray(it.tags) ? it.tags.map((s) => String(s).replace(/^#/, '').trim()).filter(Boolean) : [],
+        repeat_days: [],
+        created_at: now,
+        completed_at: null,
+        updated_at: now,
+      };
+      state.tasks.unshift(task);
+      pushUpsert(task);
+      count++;
+    }
+    saveCache();
+    $('ai-extract-input').value = '';
+    $('ai-extract-modal').classList.add('hidden');
+    render();
+    if (count) showToast(`${count}件のタスクを登録しました`);
+  }
+
+  // 4) Weekly / Period Review Report
+  async function runAiReview() {
+    const out = $('ai-review-output');
+    const since = dateStrDaysAgo(state.statsDays - 1);
+    const done = state.tasks.filter((t) => {
+      if (t.status !== 'done' || !t.completed_at) return false;
+      const d = isoToLocalDate(t.completed_at);
+      return d && d >= since;
+    });
+    if (!done.length) {
+      out.textContent = 'この期間の完了タスクがないため、レポートを生成できません。';
+      return;
+    }
+    out.textContent = 'AIがふりかえりレポートを作成中...';
+    const summary = done
+      .slice(0, 80)
+      .map((t) => `- ${isoToLocalDate(t.completed_at)} | ${t.title} (w${t.weight}, ${(t.tags || []).join(',')})`)
+      .join('\n');
+    try {
+      const text = await callAi([
+        { role: 'system', content: '簡潔で前向きな日本語の振り返りコーチです。マークダウン記号は使わず、3〜6行で返してください。' },
+        {
+          role: 'user',
+          content: `直近${state.statsDays}日間の完了タスク（${done.length}件）:\n${summary}\n\n「良かった点」「傾向・詰まりやすい点」「来週の軽い改善案1つ」を短くまとめてください。`,
+        },
+      ], 600);
+      out.textContent = text;
+    } catch (err) {
+      out.textContent = `エラー: ${err.message}`;
+    }
+  }
+
+  // 5) Opt-in Live Autocomplete (tags / priority / weight)
+  function scheduleAiSuggest() {
+    clearTimeout(state.aiSuggestTimer);
+    if (!state.aiSuggestEnabled || state.offlineMode || !state.token) return;
+    const raw = $('add-input').value.trim();
+    if (raw.length < 4 || /#[0-9A-Za-z_\-\u3040-\u9fff]+|![123]|[wW][123]/.test(raw)) {
+      $('ai-suggest-bar').classList.add('hidden');
+      return;
+    }
+    state.aiSuggestTimer = setTimeout(async () => {
+      try {
+        const knownTags = getAllTodoTags().slice(0, 12).join(', ');
+        const rawRes = await callAi([
+          { role: 'system', content: 'Output only JSON: {"tags":[],"priority":2,"weight":1}' },
+          {
+            role: 'user',
+            content: `タスク名: ${raw}\n既存タグ候補: ${knownTags || 'なし'}\n適切なタグ(最大2個)・優先度(1-3)・重さ(1-3)をJSONで推定してください。`,
+          },
+        ], 120);
+        const data = parseJsonLoose(rawRes);
+        if ($('add-input').value.trim() !== raw) return;
+        const tags = Array.isArray(data.tags) ? data.tags.slice(0, 2).map((s) => String(s).replace(/^#/, '').trim()).filter(Boolean) : [];
+        const p = data.priority === 1 || data.priority === 3 ? data.priority : 2;
+        const w = data.weight === 2 || data.weight === 3 ? data.weight : 1;
+        state.aiSuggestResult = { tags, priority: p, weight: w };
+        const label = [...tags.map((x) => `#${x}`), `!${p}`, `w${w}`].join(' ');
+        $('ai-suggest-text').textContent = `✦ 補完候補: ${label}`;
+        $('ai-suggest-bar').classList.remove('hidden');
+      } catch {
+        // stay silent on autocomplete errors
+      }
+    }, 850);
+  }
+
+  function applyAiSuggest() {
+    if (!state.aiSuggestResult) return;
+    const input = $('add-input');
+    const s = state.aiSuggestResult;
+    const suffix = [...s.tags.map((x) => `#${x}`), `!${s.priority}`, `w${s.weight}`].join(' ');
+    input.value = `${input.value.trim()} ${suffix}`.trim();
+    state.aiSuggestResult = null;
+    $('ai-suggest-bar').classList.add('hidden');
+    input.focus();
   }
 
   // ---------- Event Bindings ----------
@@ -851,17 +1333,21 @@
       const priority = Number($('edit-priority').value) || 2;
       const weight = Number($('edit-weight').value) || 1;
       const target_date = $('edit-date').value || null;
+      const repeat_days = Array.from(
+        document.querySelectorAll('#edit-repeat-days input[type="checkbox"]:checked')
+      ).map((cb) => Number(cb.value));
       t.title = title;
       t.tags = Array.from(new Set(tags));
       t.priority = priority;
       t.weight = weight;
       t.target_date = target_date;
+      t.repeat_days = repeat_days;
       t.updated_at = new Date().toISOString();
       state.undoStack.push({ type: 'update', prev });
       saveCache();
       closeEditModal();
       render();
-      pushPatch(t.id, { title: t.title, tags: t.tags, priority, weight, target_date });
+      pushPatch(t.id, { title: t.title, tags: t.tags, priority, weight, target_date, repeat_days });
     });
     $('edit-cancel').addEventListener('click', closeEditModal);
 
@@ -923,6 +1409,44 @@
       render();
     });
 
+    // AI toolbar & modals
+    $('btn-ai-plan').addEventListener('click', runAiPlan);
+    $('ai-plan-apply').addEventListener('click', applyAiPlan);
+    $('ai-plan-close').addEventListener('click', () => $('ai-plan-modal').classList.add('hidden'));
+
+    $('btn-ai-breakdown').addEventListener('click', runAiBreakdown);
+    $('ai-breakdown-apply').addEventListener('click', applyAiBreakdown);
+    $('ai-breakdown-close').addEventListener('click', () => $('ai-breakdown-modal').classList.add('hidden'));
+
+    $('btn-ai-extract').addEventListener('click', openAiExtract);
+    $('ai-extract-run').addEventListener('click', runAiExtract);
+    $('ai-extract-apply').addEventListener('click', applyAiExtract);
+    $('ai-extract-close').addEventListener('click', () => $('ai-extract-modal').classList.add('hidden'));
+
+    $('btn-ai-review').addEventListener('click', runAiReview);
+
+    $('toggle-ai-suggest').addEventListener('change', (e) => {
+      state.aiSuggestEnabled = e.target.checked;
+      localStorage.setItem(LS_AI_SUGGEST_KEY, state.aiSuggestEnabled ? '1' : '0');
+      if (!state.aiSuggestEnabled) $('ai-suggest-bar').classList.add('hidden');
+    });
+    $('add-input').addEventListener('input', () => scheduleAiSuggest());
+    $('ai-suggest-apply').addEventListener('click', applyAiSuggest);
+    $('ai-suggest-dismiss').addEventListener('click', () => {
+      state.aiSuggestResult = null;
+      $('ai-suggest-bar').classList.add('hidden');
+    });
+
+    $('repeat-suggestions').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-repeat-title]');
+      if (!btn) return;
+      registerWeeklyTask(
+        btn.dataset.repeatTitle,
+        Number(btn.dataset.repeatDay),
+        Number(btn.dataset.repeatWeight) || 1
+      );
+    });
+
     // PC Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       const tag = (document.activeElement && document.activeElement.tagName) || '';
@@ -931,9 +1455,10 @@
       if (e.key === 'Escape') {
         if (!$('edit-modal').classList.contains('hidden')) return closeEditModal();
         if (!$('overdue-modal').classList.contains('hidden')) return closeOverdueModal();
-        if (!$('help-modal').classList.contains('hidden')) {
-          return $('help-modal').classList.add('hidden');
-        }
+        if (!$('help-modal').classList.contains('hidden')) return $('help-modal').classList.add('hidden');
+        if (!$('ai-plan-modal').classList.contains('hidden')) return $('ai-plan-modal').classList.add('hidden');
+        if (!$('ai-breakdown-modal').classList.contains('hidden')) return $('ai-breakdown-modal').classList.add('hidden');
+        if (!$('ai-extract-modal').classList.contains('hidden')) return $('ai-extract-modal').classList.add('hidden');
         if (isInputFocused) {
           document.activeElement.blur();
         }
@@ -960,6 +1485,14 @@
         e.preventDefault();
         return openOverdueModal();
       }
+      if (e.key === 'g' || e.key === 'G') {
+        e.preventDefault();
+        return runAiPlan();
+      }
+      if (e.key === 'i' || e.key === 'I') {
+        e.preventDefault();
+        return openAiExtract();
+      }
       if (e.key === 'n' || e.key === 'a') {
         if (state.view === 'log') setView('today');
         e.preventDefault();
@@ -978,6 +1511,10 @@
       }
       if (!state.selectedId) return;
 
+      if (e.key === 'b' || e.key === 'B') {
+        e.preventDefault();
+        return runAiBreakdown();
+      }
       if (e.key === ' ' || e.key === 'x') {
         e.preventDefault();
         return toggleDone(state.selectedId);
@@ -1013,7 +1550,10 @@
     }
     state.proxyUrl = (localStorage.getItem(LS_PROXY_KEY) || DEFAULT_PROXY_URL).trim();
     state.token = (localStorage.getItem(LS_TOKEN_KEY) || '').trim();
+    state.aiSuggestEnabled = localStorage.getItem(LS_AI_SUGGEST_KEY) === '1';
+    $('toggle-ai-suggest').checked = state.aiSuggestEnabled;
     loadCache();
+    ensureRecurringToday();
     bindEvents();
     render();
 

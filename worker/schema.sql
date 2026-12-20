@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   priority INTEGER NOT NULL DEFAULT 2 CHECK (priority IN (1, 2, 3)),
   weight INTEGER NOT NULL DEFAULT 1 CHECK (weight IN (1, 2, 3)),
   tags TEXT NOT NULL DEFAULT '[]',
+  repeat_days TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
   completed_at TEXT,
   updated_at TEXT NOT NULL
