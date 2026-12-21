@@ -261,7 +261,12 @@
     const today = todayStr();
     let list;
     if (state.view === 'today') {
-      list = state.tasks.filter((t) => t.status === 'todo' && t.target_date === today);
+      list = state.tasks.filter(
+        (t) =>
+          (t.status === 'todo' && t.target_date === today) ||
+          (t.status === 'done' &&
+            (t.target_date === today || isoToLocalDate(t.completed_at) === today))
+      );
     } else {
       list = state.tasks.filter((t) => t.status === 'todo');
       if (state.filterWaiting) {
@@ -271,12 +276,19 @@
         list = list.filter((t) => (t.tags || []).includes(state.filterTag));
       }
     }
-    return list.sort(
-      (a, b) =>
+    return list.sort((a, b) => {
+      const ad = a.status === 'done' ? 1 : 0;
+      const bd = b.status === 'done' ? 1 : 0;
+      if (ad !== bd) return ad - bd;
+      if (ad === 1) {
+        return (b.completed_at || '').localeCompare(a.completed_at || '');
+      }
+      return (
         a.priority - b.priority ||
         b.weight - a.weight ||
         (b.created_at || '').localeCompare(a.created_at || '')
-    );
+      );
+    });
   }
 
   function getAllTodoTags() {
@@ -515,11 +527,19 @@
     }
 
     empty.classList.add('hidden');
+    const doneCount = list.filter((t) => t.status === 'done').length;
+    let doneHeaderShown = false;
     wrap.innerHTML = list
       .map((t) => {
+        const isDone = t.status === 'done';
+        let dividerHtml = '';
+        if (isDone && !doneHeaderShown && !isMaster) {
+          doneHeaderShown = true;
+          dividerHtml = `<div class="done-divider">完了済み (${doneCount}件)</div>`;
+        }
         const sel = t.id === state.selectedId ? 'selected' : '';
         const isToday = t.target_date === today;
-        const isOver = t.target_date && t.target_date < today;
+        const isOver = !isDone && t.target_date && t.target_date < today;
         const pLabel = `!${t.priority}`;
         const wLabel = `w${t.weight}`;
         const tagsHtml = (t.tags || [])
@@ -529,6 +549,10 @@
           Array.isArray(t.repeat_days) && t.repeat_days.length
             ? `<span class="pill repeat">↻ ${t.repeat_days.map((d) => WEEKDAY_LABELS[d] || '').join('')}</span>`
             : '';
+        const doneTimeHtml =
+          isDone && t.completed_at
+            ? `<span class="pill done-time">✓ ${escapeHtml(isoToLocalTime(t.completed_at))}</span>`
+            : '';
         const dateHtml = isOver
           ? `<span class="pill overdue">${escapeHtml(t.target_date)} 期限超過</span>`
           : isToday && isMaster
@@ -536,12 +560,12 @@
           : t.target_date && isMaster
           ? `<span class="pill">${escapeHtml(t.target_date)}</span>`
           : '';
-        return `
-          <div class="task-row ${sel} ${isOver ? 'overdue' : ''}" data-id="${escapeHtml(t.id)}" role="listitem">
-            <button type="button" class="check-btn" data-action="done" title="完了 (Space / x)" aria-label="完了">✓</button>
+        return `${dividerHtml}
+          <div class="task-row ${sel} ${isOver ? 'overdue' : ''} ${isDone ? 'done' : ''}" data-id="${escapeHtml(t.id)}" role="listitem">
+            <button type="button" class="check-btn ${isDone ? 'checked' : ''}" data-action="done" title="${isDone ? '未完了に戻す (Space / x)' : '完了 (Space / x)'}" aria-label="${isDone ? '未完了に戻す' : '完了'}">✓</button>
             <div class="task-body" data-action="edit">
               <div class="task-title">${escapeHtml(t.title)}</div>
-              <div class="task-meta">${dateHtml}${repeatHtml}${tagsHtml}</div>
+              <div class="task-meta">${doneTimeHtml}${dateHtml}${repeatHtml}${tagsHtml}</div>
             </div>
             <div class="task-controls">
               <button type="button" class="mini-btn p${t.priority}" data-action="prio" title="優先度変更 (1/2/3)">${pLabel}</button>

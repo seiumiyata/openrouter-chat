@@ -840,3 +840,34 @@ kbd {
   background: rgba(129, 140, 248, 0.12);
 }
 
+/* Completed task strikethrough state */
+.done-divider {
+  margin: 14px 4px 2px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+.task-row.done {
+  opacity: 0.62;
+  background: rgba(22, 27, 34, 0.65);
+}
+.task-row.done .task-title {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: var(--green);
+  color: var(--muted);
+}
+.check-btn.checked {
+  background: var(--green);
+  border-color: var(--green);
+  color: #08121a;
+  font-weight: 800;
+}
+.pill.done-time {
+  color: var(--green);
+  border-color: rgba(63, 185, 80, 0.35);
+}
+

@@ -660,14 +660,18 @@ mod app {
             let line = format!(" {marker} {}  {}", pad_right_cols(title, 18), desc);
             buf.put_field(row, 12, 56, &line, fg, bg);
         }
-        buf.put_field(
-            17,
-            12,
-            56,
-            "   6. TASK-98        タスク管理PWA (D1クラウド同期)",
-            Color::Yellow,
-            Color::Black,
+        let task_selected = state.menu_idx == MENU_ITEMS.len();
+        let (tfg, tbg) = if task_selected {
+            (Color::Black, Color::Cyan)
+        } else {
+            (Color::Yellow, Color::Black)
+        };
+        let tmarker = if task_selected { ">" } else { " " };
+        let tline = format!(
+            " {tmarker} {}  タスク管理PWA (D1クラウド同期)",
+            pad_right_cols("6. TASK-98", 18)
         );
+        buf.put_field(16, 12, 56, &tline, tfg, tbg);
 
         buf.draw_box(
             19,
@@ -2831,12 +2835,13 @@ mod app {
 
         // Main menu screen
         if screen == ScreenId::Menu {
+            let menu_total = MENU_ITEMS.len() + 1; // +1 for 6. TASK-98 PWA
             match key.as_str() {
                 "ArrowUp" | "k" => {
                     ev.prevent_default();
                     let mut st = state.borrow_mut();
                     st.menu_idx = if st.menu_idx == 0 {
-                        MENU_ITEMS.len() - 1
+                        menu_total - 1
                     } else {
                         st.menu_idx - 1
                     };
@@ -2847,19 +2852,23 @@ mod app {
                     let mut st = state.borrow_mut();
                     if key == "Tab" && ev.shift_key() {
                         st.menu_idx = if st.menu_idx == 0 {
-                            MENU_ITEMS.len() - 1
+                            menu_total - 1
                         } else {
                             st.menu_idx - 1
                         };
                     } else {
-                        st.menu_idx = (st.menu_idx + 1) % MENU_ITEMS.len();
+                        st.menu_idx = (st.menu_idx + 1) % menu_total;
                     }
                     render(&st);
                 }
                 "Enter" => {
                     ev.prevent_default();
-                    let target = MENU_ITEMS[state.borrow().menu_idx].2;
-                    navigate_to(state, target);
+                    let idx = state.borrow().menu_idx;
+                    if let Some((_, _, target)) = MENU_ITEMS.get(idx) {
+                        navigate_to(state, *target);
+                    } else {
+                        let _ = js_sys::eval("window.location.href='./tasks/'");
+                    }
                 }
                 "1" | "2" | "3" | "4" | "5" => {
                     if let Ok(n) = key.parse::<usize>()
@@ -2872,6 +2881,7 @@ mod app {
                 }
                 "6" => {
                     ev.prevent_default();
+                    state.borrow_mut().menu_idx = MENU_ITEMS.len();
                     let _ = js_sys::eval("window.location.href='./tasks/'");
                 }
                 _ => {}
