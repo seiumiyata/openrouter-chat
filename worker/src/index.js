@@ -356,6 +356,7 @@ function rowToTask(row) {
     weight: clamp1to3(row.weight, 1),
     tags: normalizeTags(row.tags),
     repeat_days: normalizeRepeatDays(row.repeat_days),
+    sort_order: Number.isFinite(Number(row.sort_order)) ? Math.trunc(Number(row.sort_order)) : 0,
     created_at: row.created_at,
     completed_at: row.completed_at || null,
     updated_at: row.updated_at,
@@ -369,7 +370,7 @@ async function handleTasksApi(request, db, pathname, cors) {
   // GET /api/tasks
   if (pathname === "/api/tasks" && method === "GET") {
     const res = await db
-      .prepare("SELECT * FROM tasks ORDER BY priority ASC, created_at DESC")
+      .prepare("SELECT * FROM tasks ORDER BY sort_order ASC, priority ASC, created_at DESC")
       .all();
     return jsonResponse({ tasks: (res.results || []).map(rowToTask) }, 200, cors);
   }
@@ -388,6 +389,7 @@ async function handleTasksApi(request, db, pathname, cors) {
     const weight = clamp1to3(body.weight, 1);
     const tags = normalizeTags(body.tags);
     const repeat_days = normalizeRepeatDays(body.repeat_days);
+    const sort_order = Number.isFinite(Number(body.sort_order)) ? Math.trunc(Number(body.sort_order)) : 0;
     const created_at = String(body.created_at || nowIso);
     const completed_at =
       status === "done" ? String(body.completed_at || nowIso) : null;
@@ -395,8 +397,8 @@ async function handleTasksApi(request, db, pathname, cors) {
 
     await db
       .prepare(
-        `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, repeat_days, created_at, completed_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, repeat_days, sort_order, created_at, completed_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(id) DO UPDATE SET
            title = excluded.title,
            status = excluded.status,
@@ -405,6 +407,7 @@ async function handleTasksApi(request, db, pathname, cors) {
            weight = excluded.weight,
            tags = excluded.tags,
            repeat_days = excluded.repeat_days,
+           sort_order = excluded.sort_order,
            completed_at = excluded.completed_at,
            updated_at = excluded.updated_at`
       )
@@ -417,6 +420,7 @@ async function handleTasksApi(request, db, pathname, cors) {
         weight,
         JSON.stringify(tags),
         JSON.stringify(repeat_days),
+        sort_order,
         created_at,
         completed_at,
         updated_at
@@ -425,6 +429,27 @@ async function handleTasksApi(request, db, pathname, cors) {
 
     const row = await db.prepare("SELECT * FROM tasks WHERE id = ?1").bind(id).first();
     return jsonResponse({ task: rowToTask(row) }, 201, cors);
+  }
+
+  // POST /api/tasks/reorder { orders: [{ id: string, sort_order: number }, ...] }
+  if (pathname === "/api/tasks/reorder" && method === "POST") {
+    const body = await request.json();
+    const orders = Array.isArray(body.orders) ? body.orders : [];
+    const stmts = [];
+    for (const item of orders) {
+      const id = String((item && item.id) || "").trim();
+      const sort_order = Number(item && item.sort_order);
+      if (!id || !Number.isFinite(sort_order)) continue;
+      stmts.push(
+        db
+          .prepare("UPDATE tasks SET sort_order = ?1, updated_at = ?2 WHERE id = ?3")
+          .bind(Math.trunc(sort_order), nowIso, id)
+      );
+    }
+    for (let i = 0; i < stmts.length; i += 50) {
+      await db.batch(stmts.slice(i, i + 50));
+    }
+    return jsonResponse({ ok: true, updated: stmts.length }, 200, cors);
   }
 
   // POST /api/tasks/bulk-overdue { today: "YYYY-MM-DD", action: "carry" | "return" }
@@ -472,14 +497,15 @@ async function handleTasksApi(request, db, pathname, cors) {
       const weight = clamp1to3(raw.weight, 1);
       const tags = normalizeTags(raw.tags);
       const repeat_days = normalizeRepeatDays(raw.repeat_days);
+      const sort_order = Number.isFinite(Number(raw.sort_order)) ? Math.trunc(Number(raw.sort_order)) : 0;
       const created_at = String(raw.created_at || nowIso);
       const completed_at =
         status === "done" ? String(raw.completed_at || nowIso) : null;
       stmts.push(
         db
           .prepare(
-            `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, repeat_days, created_at, completed_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, repeat_days, sort_order, created_at, completed_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
                title = excluded.title,
                status = excluded.status,
@@ -488,6 +514,7 @@ async function handleTasksApi(request, db, pathname, cors) {
                weight = excluded.weight,
                tags = excluded.tags,
                repeat_days = excluded.repeat_days,
+               sort_order = excluded.sort_order,
                completed_at = excluded.completed_at,
                updated_at = excluded.updated_at`
           )
@@ -500,6 +527,7 @@ async function handleTasksApi(request, db, pathname, cors) {
             weight,
             JSON.stringify(tags),
             JSON.stringify(repeat_days),
+            sort_order,
             created_at,
             completed_at,
             nowIso
@@ -512,7 +540,7 @@ async function handleTasksApi(request, db, pathname, cors) {
     }
 
     const all = await db
-      .prepare("SELECT * FROM tasks ORDER BY priority ASC, created_at DESC")
+      .prepare("SELECT * FROM tasks ORDER BY sort_order ASC, priority ASC, created_at DESC")
       .all();
     return jsonResponse(
       { ok: true, imported: stmts.length, tasks: (all.results || []).map(rowToTask) },
@@ -566,6 +594,12 @@ async function handleTasksApi(request, db, pathname, cors) {
         body.repeat_days !== undefined
           ? normalizeRepeatDays(body.repeat_days)
           : normalizeRepeatDays(existing.repeat_days);
+      const sort_order =
+        body.sort_order !== undefined && Number.isFinite(Number(body.sort_order))
+          ? Math.trunc(Number(body.sort_order))
+          : Number.isFinite(Number(existing.sort_order))
+          ? Math.trunc(Number(existing.sort_order))
+          : 0;
       let completed_at = existing.completed_at;
       if (body.completed_at !== undefined) {
         completed_at = body.completed_at ? String(body.completed_at) : null;
@@ -579,8 +613,8 @@ async function handleTasksApi(request, db, pathname, cors) {
         .prepare(
           `UPDATE tasks
            SET title = ?1, status = ?2, target_date = ?3, priority = ?4, weight = ?5,
-               tags = ?6, repeat_days = ?7, completed_at = ?8, updated_at = ?9
-           WHERE id = ?10`
+               tags = ?6, repeat_days = ?7, sort_order = ?8, completed_at = ?9, updated_at = ?10
+           WHERE id = ?11`
         )
         .bind(
           title,
@@ -590,6 +624,7 @@ async function handleTasksApi(request, db, pathname, cors) {
           weight,
           JSON.stringify(tags),
           JSON.stringify(repeat_days),
+          sort_order,
           completed_at,
           nowIso,
           id

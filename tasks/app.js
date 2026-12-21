@@ -283,7 +283,10 @@
       if (ad === 1) {
         return (b.completed_at || '').localeCompare(a.completed_at || '');
       }
+      const ao = Number.isFinite(Number(a.sort_order)) ? Number(a.sort_order) : 0;
+      const bo = Number.isFinite(Number(b.sort_order)) ? Number(b.sort_order) : 0;
       return (
+        ao - bo ||
         a.priority - b.priority ||
         b.weight - a.weight ||
         (b.created_at || '').localeCompare(a.created_at || '')
@@ -317,6 +320,10 @@
     const parsed = parseInlineTask(raw);
     if (!parsed.title) return false;
     const now = new Date().toISOString();
+    const minOrder = state.tasks.reduce(
+      (min, t) => Math.min(min, Number.isFinite(Number(t.sort_order)) ? Number(t.sort_order) : 0),
+      0
+    );
     const task = {
       id: uuid(),
       title: parsed.title,
@@ -325,6 +332,8 @@
       priority: parsed.priority,
       weight: parsed.weight,
       tags: parsed.tags,
+      repeat_days: [],
+      sort_order: minOrder - 1,
       created_at: now,
       completed_at: null,
       updated_at: now,
@@ -560,8 +569,12 @@
           : t.target_date && isMaster
           ? `<span class="pill">${escapeHtml(t.target_date)}</span>`
           : '';
+        const handleHtml = isDone
+          ? `<span class="drag-handle" style="visibility:hidden" aria-hidden="true">⋮⋮</span>`
+          : `<span class="drag-handle" data-action="drag" title="ドラッグで順番入替 (PC: Shift+↑↓)" aria-label="順番入替">⋮⋮</span>`;
         return `${dividerHtml}
           <div class="task-row ${sel} ${isOver ? 'overdue' : ''} ${isDone ? 'done' : ''}" data-id="${escapeHtml(t.id)}" role="listitem">
+            ${handleHtml}
             <button type="button" class="check-btn ${isDone ? 'checked' : ''}" data-action="done" title="${isDone ? '未完了に戻す (Space / x)' : '完了 (Space / x)'}" aria-label="${isDone ? '未完了に戻す' : '完了'}">✓</button>
             <div class="task-body" data-action="edit">
               <div class="task-title">${escapeHtml(t.title)}</div>
@@ -1458,6 +1471,132 @@
     if (el) el.scrollIntoView({ block: 'nearest' });
   }
 
+  async function pushReorder(orders) {
+    if (state.offlineMode || !state.token || !orders.length) return;
+    setSyncBadge('syncing', '保存中…');
+    try {
+      await apiFetch('/api/tasks/reorder', {
+        method: 'POST',
+        body: JSON.stringify({ orders }),
+      });
+      setSyncBadge('ok', 'D1同期済');
+    } catch {
+      setSyncBadge('err', '未同期');
+    }
+  }
+
+  function applyTodoOrder(orderedIds) {
+    const now = new Date().toISOString();
+    const orders = [];
+    orderedIds.forEach((id, idx) => {
+      const t = state.tasks.find((x) => x.id === id);
+      if (t) {
+        t.sort_order = (idx + 1) * 10;
+        t.updated_at = now;
+        orders.push({ id: t.id, sort_order: t.sort_order });
+      }
+    });
+    saveCache();
+    renderTaskList();
+    pushReorder(orders);
+  }
+
+  function moveTaskOrder(id, delta) {
+    const todos = getVisibleListTasks().filter((t) => t.status === 'todo');
+    const idx = todos.findIndex((t) => t.id === id);
+    if (idx === -1) return;
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= todos.length) return;
+    const ids = todos.map((t) => t.id);
+    const [moved] = ids.splice(idx, 1);
+    ids.splice(nextIdx, 0, moved);
+    state.selectedId = id;
+    applyTodoOrder(ids);
+    const el = document.querySelector(`.task-row[data-id="${CSS.escape(id)}"]`);
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }
+
+  function sortByPriority() {
+    const todos = getVisibleListTasks().filter((t) => t.status === 'todo');
+    if (todos.length < 2) return;
+    const sorted = [...todos].sort(
+      (a, b) =>
+        a.priority - b.priority ||
+        b.weight - a.weight ||
+        (b.created_at || '').localeCompare(a.created_at || '')
+    );
+    applyTodoOrder(sorted.map((t) => t.id));
+    showToast('優先度順に整列しました');
+  }
+
+  function bindDragReorder() {
+    const wrap = $('task-list');
+    let draggingId = null;
+    let dropTargetId = null;
+    let dropAfter = false;
+
+    const clearMarkers = () => {
+      wrap.querySelectorAll('.task-row').forEach((row) => {
+        row.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom');
+      });
+    };
+
+    wrap.addEventListener('pointerdown', (e) => {
+      const handle = e.target.closest('.drag-handle[data-action="drag"]');
+      if (!handle) return;
+      const row = handle.closest('.task-row');
+      if (!row || row.classList.contains('done')) return;
+      e.preventDefault();
+      draggingId = row.dataset.id;
+      dropTargetId = null;
+      row.classList.add('dragging');
+      handle.setPointerCapture(e.pointerId);
+    });
+
+    wrap.addEventListener('pointermove', (e) => {
+      if (!draggingId) return;
+      e.preventDefault();
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const targetRow = el && el.closest ? el.closest('.task-row:not(.done)') : null;
+      wrap.querySelectorAll('.drag-over-top, .drag-over-bottom').forEach((r) => {
+        r.classList.remove('drag-over-top', 'drag-over-bottom');
+      });
+      if (!targetRow || targetRow.dataset.id === draggingId) {
+        dropTargetId = null;
+        return;
+      }
+      const rect = targetRow.getBoundingClientRect();
+      dropAfter = e.clientY > rect.top + rect.height / 2;
+      dropTargetId = targetRow.dataset.id;
+      targetRow.classList.add(dropAfter ? 'drag-over-bottom' : 'drag-over-top');
+    });
+
+    const finishDrag = () => {
+      if (!draggingId) return;
+      const srcId = draggingId;
+      const dstId = dropTargetId;
+      const after = dropAfter;
+      draggingId = null;
+      dropTargetId = null;
+      clearMarkers();
+      if (!dstId || srcId === dstId) return;
+      const todos = getVisibleListTasks().filter((t) => t.status === 'todo');
+      const ids = todos.map((t) => t.id);
+      const fromIdx = ids.indexOf(srcId);
+      if (fromIdx === -1) return;
+      ids.splice(fromIdx, 1);
+      let toIdx = ids.indexOf(dstId);
+      if (toIdx === -1) return;
+      if (after) toIdx += 1;
+      ids.splice(toIdx, 0, srcId);
+      state.selectedId = srcId;
+      applyTodoOrder(ids);
+    };
+
+    wrap.addEventListener('pointerup', finishDrag);
+    wrap.addEventListener('pointercancel', finishDrag);
+  }
+
   function bindEvents() {
     // View tabs (desktop + mobile)
     document.querySelectorAll('[data-view]').forEach((btn) => {
@@ -1624,6 +1763,8 @@
     $('ai-breakdown-apply').addEventListener('click', applyAiBreakdown);
     $('ai-breakdown-close').addEventListener('click', () => $('ai-breakdown-modal').classList.add('hidden'));
 
+    bindDragReorder();
+    $('btn-sort-priority').addEventListener('click', sortByPriority);
     $('btn-ai-extract').addEventListener('click', openAiExtract);
     $('ai-extract-run').addEventListener('click', runAiExtract);
     $('ai-extract-apply').addEventListener('click', applyAiExtract);
@@ -1708,6 +1849,14 @@
 
       if (state.view === 'log') return;
 
+      if (e.key === 'J' || (e.shiftKey && e.key === 'ArrowDown')) {
+        e.preventDefault();
+        return state.selectedId && moveTaskOrder(state.selectedId, 1);
+      }
+      if (e.key === 'K' || (e.shiftKey && e.key === 'ArrowUp')) {
+        e.preventDefault();
+        return state.selectedId && moveTaskOrder(state.selectedId, -1);
+      }
       if (e.key === 'j' || e.key === 'ArrowDown') {
         e.preventDefault();
         return moveSelection(1);
