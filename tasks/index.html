@@ -49,7 +49,7 @@
 
       <div class="top-actions">
         <button id="btn-sync" class="icon-btn" title="今すぐ同期" aria-label="今すぐ同期">↻</button>
-        <button id="btn-export" class="icon-btn" title="JSONエクスポート" aria-label="JSONエクスポート">⤓</button>
+        <button id="btn-export" class="icon-btn" title="エクスポート (Excel / CSV / Markdown / JSON)" aria-label="エクスポート">⤓</button>
         <button id="btn-import" class="icon-btn" title="JSONインポート" aria-label="JSONインポート">⤒</button>
         <input id="import-file" type="file" accept="application/json,.json" class="hidden" />
         <button id="btn-help" class="icon-btn" title="ショートカット一覧 (?)" aria-label="ショートカット一覧">?</button>
@@ -315,6 +315,48 @@
       <div id="ai-extract-list" class="ai-check-list"></div>
       <div id="ai-extract-apply-row" class="modal-actions hidden">
         <button type="button" id="ai-extract-apply" class="btn primary">チェック分を一括登録</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Multi-Format Export Modal -->
+  <div id="export-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+    <div class="modal-card wide">
+      <h2 id="export-modal-title">⤓ タスクリストを出力</h2>
+      <div class="field">
+        <span>出力対象</span>
+        <select id="export-scope">
+          <option value="all">すべてのタスク（未完了＋完了）</option>
+          <option value="today">Today（今日の未完了＋今日完了）</option>
+          <option value="master">Master（すべての未完了）</option>
+          <option value="done">Log（完了済みのみ）</option>
+        </select>
+      </div>
+      <div id="export-count-note" class="muted small"></div>
+      <div class="export-grid">
+        <button type="button" id="exp-excel" class="export-card">
+          <strong>Excel (.xls)</strong>
+          <span class="muted small">表・書式付きでそのまま開けます</span>
+        </button>
+        <button type="button" id="exp-csv" class="export-card">
+          <strong>CSV (.csv / UTF-8 BOM)</strong>
+          <span class="muted small">Googleスプレッドシート / Excel 用</span>
+        </button>
+        <button type="button" id="exp-md" class="export-card">
+          <strong>Markdown (.md)</strong>
+          <span class="muted small">チェックボックス形式で保存</span>
+        </button>
+        <button type="button" id="exp-md-copy" class="export-card">
+          <strong>Markdown をコピー</strong>
+          <span class="muted small">Notion / GitHub / チャット貼付用</span>
+        </button>
+        <button type="button" id="exp-json" class="export-card">
+          <strong>JSON (.json)</strong>
+          <span class="muted small">完全バックアップ・復元（インポート）用</span>
+        </button>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="export-close" class="btn ghost">閉じる (Esc)</button>
       </div>
     </div>
   </div>

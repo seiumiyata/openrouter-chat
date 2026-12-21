@@ -760,25 +760,200 @@
       !$('help-modal').classList.contains('hidden') ||
       !$('ai-plan-modal').classList.contains('hidden') ||
       !$('ai-breakdown-modal').classList.contains('hidden') ||
-      !$('ai-extract-modal').classList.contains('hidden')
+      !$('ai-extract-modal').classList.contains('hidden') ||
+      !$('export-modal').classList.contains('hidden')
     );
   }
 
   // ---------- Export / Import ----------
 
-  function exportJson() {
-    const blob = new Blob([JSON.stringify({ version: 1, tasks: state.tasks }, null, 2)], {
-      type: 'application/json',
-    });
+  function downloadBlob(content, filename, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `task98-backup-${todayStr()}.json`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast('JSONをエクスポートしました');
+  }
+
+  function getExportScope() {
+    return ($('export-scope') && $('export-scope').value) || 'all';
+  }
+
+  function getExportTasks(scope = getExportScope()) {
+    const today = todayStr();
+    let list;
+    if (scope === 'today') {
+      list = state.tasks.filter(
+        (t) =>
+          (t.status === 'todo' && t.target_date === today) ||
+          (t.status === 'done' && (t.target_date === today || isoToLocalDate(t.completed_at) === today))
+      );
+    } else if (scope === 'master') {
+      list = state.tasks.filter((t) => t.status === 'todo');
+    } else if (scope === 'done') {
+      list = state.tasks.filter((t) => t.status === 'done');
+    } else {
+      list = [...state.tasks];
+    }
+    return list.sort((a, b) => {
+      const ad = a.status === 'done' ? 1 : 0;
+      const bd = b.status === 'done' ? 1 : 0;
+      if (ad !== bd) return ad - bd;
+      return a.priority - b.priority || (b.created_at || '').localeCompare(a.created_at || '');
+    });
+  }
+
+  function updateExportCountNote() {
+    const el = $('export-count-note');
+    if (!el) return;
+    const list = getExportTasks();
+    el.textContent = `対象件数: ${list.length} 件`;
+  }
+
+  function openExportModal() {
+    if ($('export-scope')) {
+      $('export-scope').value =
+        state.view === 'today' ? 'today' : state.view === 'master' ? 'master' : state.view === 'log' ? 'done' : 'all';
+    }
+    updateExportCountNote();
+    $('export-modal').classList.remove('hidden');
+  }
+
+  function formatRepeat(t) {
+    return Array.isArray(t.repeat_days) && t.repeat_days.length
+      ? '毎' + t.repeat_days.map((d) => WEEKDAY_LABELS[d] || '').join('')
+      : '';
+  }
+
+  function csvCell(v) {
+    const s = String(v == null ? '' : v);
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+
+  function exportCsv() {
+    const scope = getExportScope();
+    const list = getExportTasks(scope);
+    const header = ['状態', 'タイトル', '優先度', '重さ', '予定日', 'タグ', '毎週繰り返し', '作成日時', '完了日時'];
+    const rows = list.map((t) => [
+      t.status === 'done' ? '完了' : '未完了',
+      t.title,
+      t.priority,
+      t.weight,
+      t.target_date || '',
+      (t.tags || []).map((x) => `#${x}`).join(' '),
+      formatRepeat(t),
+      t.created_at ? `${isoToLocalDate(t.created_at)} ${isoToLocalTime(t.created_at)}` : '',
+      t.completed_at ? `${isoToLocalDate(t.completed_at)} ${isoToLocalTime(t.completed_at)}` : '',
+    ]);
+    const csv = '\uFEFF' + [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+    downloadBlob(csv, `task98-${scope}-${todayStr()}.csv`, 'text/csv;charset=utf-8;');
+    showToast(`CSV を出力しました (${list.length}件)`);
+  }
+
+  function exportExcel() {
+    const scope = getExportScope();
+    const list = getExportTasks(scope);
+    const rowsHtml = list
+      .map((t) => {
+        const isDone = t.status === 'done';
+        const strike = isDone ? ' style="text-decoration:line-through;color:#666;"' : '';
+        return `<tr>
+          <td>${isDone ? '完了' : '未完了'}</td>
+          <td${strike}>${escapeHtml(t.title)}</td>
+          <td>!${t.priority}</td>
+          <td>w${t.weight}</td>
+          <td>${escapeHtml(t.target_date || '')}</td>
+          <td>${escapeHtml((t.tags || []).map((x) => '#' + x).join(' '))}</td>
+          <td>${escapeHtml(formatRepeat(t))}</td>
+          <td>${escapeHtml(t.created_at ? `${isoToLocalDate(t.created_at)} ${isoToLocalTime(t.created_at)}` : '')}</td>
+          <td>${escapeHtml(t.completed_at ? `${isoToLocalDate(t.completed_at)} ${isoToLocalTime(t.completed_at)}` : '')}</td>
+        </tr>`;
+      })
+      .join('');
+    const html = `<!doctype html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
+<head><meta charset="utf-8" /></head>
+<body>
+<table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-family:sans-serif;font-size:11pt;">
+  <thead>
+    <tr style="background:#0d1117;color:#ffffff;font-weight:bold;">
+      <th>状態</th><th>タイトル</th><th>優先度</th><th>重さ</th><th>予定日</th><th>タグ</th><th>毎週繰り返し</th><th>作成日時</th><th>完了日時</th>
+    </tr>
+  </thead>
+  <tbody>${rowsHtml}</tbody>
+</table>
+</body></html>`;
+    downloadBlob('\uFEFF' + html, `task98-${scope}-${todayStr()}.xls`, 'application/vnd.ms-excel;charset=utf-8;');
+    showToast(`Excel (.xls) を出力しました (${list.length}件)`);
+  }
+
+  function buildMarkdown(scope = getExportScope()) {
+    const list = getExportTasks(scope);
+    const titleMap = {
+      all: 'TASK-98 全タスクリスト',
+      today: `TASK-98 Today (${todayStr()})`,
+      master: 'TASK-98 Master（未完了）',
+      done: 'TASK-98 完了ログ',
+    };
+    const todos = list.filter((t) => t.status !== 'done');
+    const dones = list.filter((t) => t.status === 'done');
+    const fmt = (t) => {
+      const box = t.status === 'done' ? '[x]' : '[ ]';
+      const meta = [
+        `!${t.priority}`,
+        `w${t.weight}`,
+        t.target_date ? t.target_date : '',
+        formatRepeat(t),
+        ...(t.tags || []).map((x) => `#${x}`),
+        t.completed_at ? `完了:${isoToLocalDate(t.completed_at)} ${isoToLocalTime(t.completed_at)}` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return `- ${box} ${t.title} _(${meta})_`;
+    };
+    const lines = [`# ${titleMap[scope] || 'TASK-98'}`, ''];
+    if (todos.length) {
+      lines.push(`## 未完了 (${todos.length}件)`, ...todos.map(fmt), '');
+    }
+    if (dones.length) {
+      lines.push(`## 完了済み (${dones.length}件)`, ...dones.map(fmt), '');
+    }
+    if (!todos.length && !dones.length) {
+      lines.push('_該当するタスクはありません。_', '');
+    }
+    return { text: lines.join('\n'), count: list.length };
+  }
+
+  function exportMarkdown() {
+    const scope = getExportScope();
+    const { text, count } = buildMarkdown(scope);
+    downloadBlob(text, `task98-${scope}-${todayStr()}.md`, 'text/markdown;charset=utf-8;');
+    showToast(`Markdown を出力しました (${count}件)`);
+  }
+
+  async function copyMarkdown() {
+    const { text, count } = buildMarkdown();
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`Markdown をクリップボードにコピーしました (${count}件)`);
+    } catch {
+      exportMarkdown();
+    }
+  }
+
+  function exportJson() {
+    const scope = getExportScope();
+    const list = scope === 'all' ? state.tasks : getExportTasks(scope);
+    downloadBlob(
+      JSON.stringify({ version: 1, tasks: list }, null, 2),
+      `task98-${scope}-${todayStr()}.json`,
+      'application/json'
+    );
+    showToast(`JSON をエクスポートしました (${list.length}件)`);
   }
 
   async function importJsonFile(file) {
@@ -1397,7 +1572,14 @@
 
     // Top bar actions
     $('btn-sync').addEventListener('click', () => syncFromCloud(true));
-    $('btn-export').addEventListener('click', exportJson);
+    $('btn-export').addEventListener('click', openExportModal);
+    $('export-scope').addEventListener('change', updateExportCountNote);
+    $('exp-excel').addEventListener('click', exportExcel);
+    $('exp-csv').addEventListener('click', exportCsv);
+    $('exp-md').addEventListener('click', exportMarkdown);
+    $('exp-md-copy').addEventListener('click', copyMarkdown);
+    $('exp-json').addEventListener('click', exportJson);
+    $('export-close').addEventListener('click', () => $('export-modal').classList.add('hidden'));
     $('btn-import').addEventListener('click', () => $('import-file').click());
     $('import-file').addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
@@ -1483,6 +1665,7 @@
         if (!$('ai-plan-modal').classList.contains('hidden')) return $('ai-plan-modal').classList.add('hidden');
         if (!$('ai-breakdown-modal').classList.contains('hidden')) return $('ai-breakdown-modal').classList.add('hidden');
         if (!$('ai-extract-modal').classList.contains('hidden')) return $('ai-extract-modal').classList.add('hidden');
+        if (!$('export-modal').classList.contains('hidden')) return $('export-modal').classList.add('hidden');
         if (isInputFocused) {
           document.activeElement.blur();
         }
