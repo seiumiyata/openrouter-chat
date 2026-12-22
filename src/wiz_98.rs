@@ -22,6 +22,7 @@ pub enum WizTile {
     Wall,
     Floor,
     Door,
+    StairsUp,
     StairsDown,
     Chest,
     Event,
@@ -300,6 +301,8 @@ struct WizSaveData {
     next_exp: u32,
     gold: u32,
     potions: u32,
+    #[serde(default = "default_return_scrolls")]
+    return_scrolls: u32,
     weapon_tier: u32,
     armor_tier: u32,
     bag: Vec<WizItem>,
@@ -310,6 +313,10 @@ struct WizSaveData {
     battles_won: u32,
     midboss_defeated: bool,
     boss_defeated: bool,
+}
+
+fn default_return_scrolls() -> u32 {
+    1
 }
 
 #[derive(Debug, Clone)]
@@ -328,6 +335,7 @@ pub struct Wiz98 {
     pub next_exp: u32,
     pub gold: u32,
     pub potions: u32,
+    pub return_scrolls: u32,
     pub weapon_tier: u32,
     pub armor_tier: u32,
     pub bag: Vec<WizItem>,
@@ -368,6 +376,7 @@ impl Wiz98 {
             next_exp: 45,
             gold: 160,
             potions: 2,
+            return_scrolls: 1,
             weapon_tier: 0,
             armor_tier: 0,
             bag: Vec::new(),
@@ -405,6 +414,7 @@ impl Wiz98 {
             next_exp: self.next_exp,
             gold: self.gold,
             potions: self.potions,
+            return_scrolls: self.return_scrolls,
             weapon_tier: self.weapon_tier,
             armor_tier: self.armor_tier,
             bag: self.bag.clone(),
@@ -452,6 +462,7 @@ impl Wiz98 {
             next_exp: d.next_exp.max(40),
             gold: d.gold,
             potions: d.potions,
+            return_scrolls: d.return_scrolls,
             weapon_tier: d.weapon_tier,
             armor_tier: d.armor_tier,
             bag: d.bag,
@@ -571,6 +582,9 @@ impl Wiz98 {
             .flat_map(|y| (1..MAP_W - 1).map(move |x| (x, y)))
             .filter(|&(x, y)| self.tiles[Self::idx(x, y)] == WizTile::Floor && (x + y) >= 5)
             .collect();
+
+        // Entrance / up stairs on every floor (B1F returns to town)
+        self.tiles[Self::idx(1, 1)] = WizTile::StairsUp;
 
         // Stairs down on B1F..B9F
         if floor < MAX_FLOOR
@@ -741,6 +755,14 @@ impl Wiz98 {
                 }
                 return;
             }
+            WizTile::StairsUp => {
+                if self.floor == 1 {
+                    self.log("城下町への出口！ [Enter / < / T] で街へ帰還。");
+                } else {
+                    self.log("上り階段！ [Enter / <] で上の階へ戻る。");
+                }
+                return;
+            }
             WizTile::StairsDown => {
                 self.log("下り階段を見つけた！ [Enter / >] で次の階層へ。");
                 return;
@@ -862,16 +884,36 @@ impl Wiz98 {
         self.log("宝箱に手を出さずに立ち去った。");
     }
 
+    pub fn try_ascend(&mut self) {
+        if !self.enemies.is_empty() || self.pending_trap.is_some() || self.game_over || self.victory {
+            return;
+        }
+        if self.tiles[Self::idx(self.px, self.py)] == WizTile::StairsUp {
+            if self.floor <= 1 {
+                self.view = WizView::Town;
+                self.log("迷宮の入口から城下町リルガミンへ帰還し、自動セーブした。");
+            } else {
+                let pf = self.floor - 1;
+                self.generate_floor(pf);
+                self.log(format!("B{pf}F へ上がった。"));
+            }
+        } else {
+            self.log("ここには上り階段がない。");
+        }
+    }
+
     pub fn try_descend(&mut self) {
         if !self.enemies.is_empty() || self.pending_trap.is_some() || self.game_over || self.victory {
             return;
         }
-        if self.tiles[Self::idx(self.px, self.py)] == WizTile::StairsDown && self.floor < MAX_FLOOR {
-            let nf = self.floor + 1;
-            self.generate_floor(nf);
-            self.log(format!("B{nf}F へ降りた！ さらなる強敵が待ち受ける…"));
-        } else {
-            self.log("ここには階段がない。");
+        match self.tiles[Self::idx(self.px, self.py)] {
+            WizTile::StairsDown if self.floor < MAX_FLOOR => {
+                let nf = self.floor + 1;
+                self.generate_floor(nf);
+                self.log(format!("B{nf}F へ降りた！ さらなる強敵が待ち受ける…"));
+            }
+            WizTile::StairsUp => self.try_ascend(),
+            _ => self.log("ここには階段がない。"),
         }
     }
 
@@ -1214,9 +1256,32 @@ impl Wiz98 {
             self.log("戦闘中は町へ戻れない！(まず 6 で逃走)");
             return;
         }
-        self.pending_trap = None;
-        self.view = WizView::Town;
-        self.log("城下町リルガミンへ帰還し、自動セーブした。");
+        if self.pending_trap.is_some() {
+            self.log("宝箱の前にいる！(まず 1-3 で対処)");
+            return;
+        }
+        // Free return if standing at B1F entrance
+        if self.floor == 1 && self.tiles[Self::idx(self.px, self.py)] == WizTile::StairsUp {
+            self.view = WizView::Town;
+            self.log("城下町リルガミンへ帰還し、自動セーブした。");
+            return;
+        }
+        // Consume 1 return scroll if available
+        if self.return_scrolls > 0 {
+            self.return_scrolls -= 1;
+            self.view = WizView::Town;
+            self.log(format!("帰還の巻物で街へ戻った！(残り巻物:{})", self.return_scrolls));
+            return;
+        }
+        // Otherwise cast escape spell (ロクトフェイト) using 12 MP from a living member
+        if let Some(caster) = self.party.iter_mut().find(|m| m.hp > 0 && m.mp >= 12) {
+            caster.mp -= 12;
+            let name = caster.name.clone();
+            self.view = WizView::Town;
+            self.log(format!("{name}が帰還の呪文(MP12)で街へ転移した！"));
+            return;
+        }
+        self.log("街へ戻るには B1F の上り階段(<)へ戻るか、帰還の巻物 / MP12 が必要！");
     }
 
     pub fn open_maze(&mut self) {
@@ -1226,7 +1291,7 @@ impl Wiz98 {
         }
         self.game_over = false;
         self.view = WizView::Maze;
-        self.log(format!("B{}F の迷宮へ出発！ [T]で町へ帰還", self.floor));
+        self.log(format!("B{}F の迷宮へ出発！ 帰還: B1F< / 巻物:{} / MP12", self.floor, self.return_scrolls));
     }
 
     pub fn train_member(&mut self, idx: usize) {
@@ -1407,6 +1472,11 @@ impl Wiz98 {
                 self.gold -= 60; self.potions += 1;
                 self.log(format!("回復の秘薬を購入！ (所持:{}個)", self.potions));
             }
+            5 => {
+                if self.gold < 120 { self.log("ゴールド不足 (120G)"); return; }
+                self.gold -= 120; self.return_scrolls += 1;
+                self.log(format!("帰還の巻物を購入！ (所持:{}枚)", self.return_scrolls));
+            }
             _ => {}
         }
     }
@@ -1516,14 +1586,14 @@ impl Wiz98 {
             WizView::Boltac => (
                 "ボルタック商店 — BOLTAC'S TRADING POST",
                 vec![
-                    format!("所持金: {}G  秘薬: {}  未鑑定: {}個  余剰鑑定済: {}個", self.gold, self.potions, self.unidentified_count(), self.bag.iter().filter(|i| i.identified).count()),
+                    format!("金: {}G  秘薬: {}  巻物: {}  未鑑定: {}  鑑定済: {}", self.gold, self.potions, self.return_scrolls, self.unidentified_count(), self.bag.iter().filter(|i| i.identified).count()),
                     "[1] ブロードソード    (全員 攻撃+4)     — 120G".into(),
                     "[2] ミスリルブレード  (全員 攻撃+8)     — 280G".into(),
                     "[3] チェインメイル    (全員 HP+16)      — 140G".into(),
                     "[4] プレートアーマー  (全員 HP+30)      — 300G".into(),
                     "[5] 回復の秘薬        (迷宮でP:全回復)  —  60G".into(),
-                    "[6] 未鑑定品を鑑定    (強ければ自動装備)—  30G".into(),
-                    "[7] 鑑定済の余剰品を売却   [ESC / 0] 戻る".into(),
+                    "[8] 帰還の巻物        (迷宮でT:緊急帰還)— 120G".into(),
+                    "[6] 鑑定(30G)  [7] 余剰売却  [ESC/0] 戻る".into(),
                 ],
             ),
             WizView::Temple => (
@@ -1676,12 +1746,22 @@ impl Wiz98 {
         }
 
         // Stairs prompt
-        if self.tiles[Self::idx(self.px, self.py)] == WizTile::StairsDown && self.enemies.is_empty() {
-            ctx.set_fill_style_str("rgba(255,220,60,0.22)");
-            ctx.fill_rect(vx + 120.0, vy + 210.0, 160.0, 32.0);
-            ctx.set_font("bold 13px monospace");
-            ctx.set_fill_style_str("#ffd84d");
-            let _ = ctx.fill_text("▼ 下り階段 [Enter]", vx + 132.0, vy + 231.0);
+        if self.enemies.is_empty() && self.pending_trap.is_none() {
+            let tile = self.tiles[Self::idx(self.px, self.py)];
+            if tile == WizTile::StairsDown {
+                ctx.set_fill_style_str("rgba(255,220,60,0.22)");
+                ctx.fill_rect(vx + 120.0, vy + 210.0, 160.0, 32.0);
+                ctx.set_font("bold 13px monospace");
+                ctx.set_fill_style_str("#ffd84d");
+                let _ = ctx.fill_text("▼ 下り階段 [Enter]", vx + 132.0, vy + 231.0);
+            } else if tile == WizTile::StairsUp {
+                ctx.set_fill_style_str("rgba(84,255,170,0.20)");
+                ctx.fill_rect(vx + 106.0, vy + 210.0, 188.0, 32.0);
+                ctx.set_font("bold 13px monospace");
+                ctx.set_fill_style_str("#54ffaa");
+                let label = if self.floor <= 1 { "▲ 街へ帰還 [Enter/<]" } else { "▲ 上り階段 [Enter/<]" };
+                let _ = ctx.fill_text(label, vx + 122.0, vy + 231.0);
+            }
         }
 
         // Trapped chest modal overlay
@@ -1759,6 +1839,7 @@ impl Wiz98 {
                         WizTile::Wall => "#2a3b8c",
                         WizTile::Floor => "#151526",
                         WizTile::Door => "#8c5a32",
+                        WizTile::StairsUp => "#54ffaa",
                         WizTile::StairsDown => "#ffd84d",
                         WizTile::Chest => "#ff8c2e",
                         WizTile::Event => "#54ffff",

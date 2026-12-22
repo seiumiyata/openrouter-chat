@@ -3498,6 +3498,7 @@ mod app {
                             "5" => { ev.prevent_default(); st.wiz_98.buy_boltac(4); }
                             "6" => { ev.prevent_default(); st.wiz_98.identify_next_item(); }
                             "7" => { ev.prevent_default(); st.wiz_98.sell_bag_extras(); }
+                            "8" => { ev.prevent_default(); st.wiz_98.buy_boltac(5); }
                             _ => return,
                         },
                         WizView::Temple => match key.as_str() {
@@ -3532,7 +3533,16 @@ mod app {
                                 }
                             } else {
                                 match key.as_str() {
-                                    "Escape" | "t" | "T" => { ev.prevent_default(); st.wiz_98.enter_town(); }
+                                    "Escape" => {
+                                        ev.prevent_default();
+                                        save_setting(WIZ_SAVE_KEY, &st.wiz_98.to_save_json());
+                                        st.game_mode = GameMode::Menu;
+                                        st.set_status("GAMES | ↑↓/1-6/ENTER で選択 / ESCでメニュー", Color::Green);
+                                        render(&st);
+                                        return;
+                                    }
+                                    "t" | "T" => { ev.prevent_default(); st.wiz_98.enter_town(); }
+                                    "<" | "," | "u" | "U" => { ev.prevent_default(); st.wiz_98.try_ascend(); }
                                     "p" | "P" => { ev.prevent_default(); st.wiz_98.use_potion(); }
                                     "ArrowUp" | "w" | "W" => { ev.prevent_default(); st.wiz_98.step_forward(); }
                                     "ArrowDown" | "s" | "S" => { ev.prevent_default(); st.wiz_98.turn_around(); }
