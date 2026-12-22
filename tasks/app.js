@@ -1004,7 +1004,7 @@
     const today = todayStr();
     const dow = new Date().getDay();
     const templates = state.tasks.filter(
-      (t) => Array.isArray(t.repeat_days) && t.repeat_days.includes(dow) && t.status === 'todo'
+      (t) => Array.isArray(t.repeat_days) && t.repeat_days.includes(dow)
     );
     const seen = new Set();
     let spawned = 0;
@@ -1012,32 +1012,33 @@
     for (const tpl of templates) {
       if (seen.has(tpl.title)) continue;
       seen.add(tpl.title);
+      // Skip only if today's instance already exists (todo for today, or already completed today).
       const existsToday = state.tasks.some(
         (x) =>
           x.title === tpl.title &&
-          (x.target_date === today || (x.status === 'done' && isoToLocalDate(x.completed_at) === today))
+          (x.target_date === today ||
+            (x.status === 'done' && isoToLocalDate(x.completed_at) === today))
       );
       if (existsToday) continue;
 
-      if (!tpl.target_date) {
-        const now = new Date().toISOString();
-        const instance = {
-          id: uuid(),
-          title: tpl.title,
-          status: 'todo',
-          target_date: today,
-          priority: tpl.priority,
-          weight: tpl.weight,
-          tags: [...(tpl.tags || [])],
-          repeat_days: [],
-          created_at: now,
-          completed_at: null,
-          updated_at: now,
-        };
-        state.tasks.unshift(instance);
-        pushUpsert(instance);
-        spawned++;
-      }
+      const now = new Date().toISOString();
+      const instance = {
+        id: uuid(),
+        title: tpl.title,
+        status: 'todo',
+        target_date: today,
+        priority: tpl.priority,
+        weight: tpl.weight,
+        tags: [...(tpl.tags || [])],
+        repeat_days: [],
+        sort_order: Number.isFinite(Number(tpl.sort_order)) ? Number(tpl.sort_order) : 0,
+        created_at: now,
+        completed_at: null,
+        updated_at: now,
+      };
+      state.tasks.unshift(instance);
+      pushUpsert(instance);
+      spawned++;
     }
     return spawned;
   }
@@ -1456,6 +1457,13 @@
 
   function setView(v) {
     state.view = v;
+    if (v === 'today') {
+      const spawned = ensureRecurringToday();
+      if (spawned > 0) {
+        saveCache();
+        showToast(`定期タスク ${spawned}件を今日のリストに追加しました`);
+      }
+    }
     render();
   }
 
