@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   weight INTEGER NOT NULL DEFAULT 1 CHECK (weight IN (1, 2, 3)),
   tags TEXT NOT NULL DEFAULT '[]',
   repeat_days TEXT NOT NULL DEFAULT '[]',
+  memo TEXT NOT NULL DEFAULT '',
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   completed_at TEXT,

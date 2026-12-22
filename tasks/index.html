@@ -187,11 +187,15 @@
 
   <!-- Inline Edit Modal -->
   <div id="edit-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="edit-title">
-    <form id="edit-form" class="modal-card">
-      <h2 id="edit-title">タスクを編集</h2>
+    <form id="edit-form" class="modal-card wide">
+      <h2 id="edit-title">タスク・メモを編集</h2>
       <label class="field">
         <span>タイトル</span>
         <input id="edit-title-input" type="text" required />
+      </label>
+      <label class="field">
+        <span>メモ（詳細・URL・手順など）</span>
+        <textarea id="edit-memo-input" rows="5" placeholder="ここにメモを自由に書けます..."></textarea>
       </label>
       <label class="field">
         <span>タグ（スペースまたはカンマ区切り）</span>

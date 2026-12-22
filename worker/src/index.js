@@ -356,6 +356,7 @@ function rowToTask(row) {
     weight: clamp1to3(row.weight, 1),
     tags: normalizeTags(row.tags),
     repeat_days: normalizeRepeatDays(row.repeat_days),
+    memo: typeof row.memo === "string" ? row.memo : "",
     sort_order: Number.isFinite(Number(row.sort_order)) ? Math.trunc(Number(row.sort_order)) : 0,
     created_at: row.created_at,
     completed_at: row.completed_at || null,
@@ -389,6 +390,7 @@ async function handleTasksApi(request, db, pathname, cors) {
     const weight = clamp1to3(body.weight, 1);
     const tags = normalizeTags(body.tags);
     const repeat_days = normalizeRepeatDays(body.repeat_days);
+    const memo = typeof body.memo === "string" ? body.memo.slice(0, 20000) : "";
     const sort_order = Number.isFinite(Number(body.sort_order)) ? Math.trunc(Number(body.sort_order)) : 0;
     const created_at = String(body.created_at || nowIso);
     const completed_at =
@@ -397,8 +399,8 @@ async function handleTasksApi(request, db, pathname, cors) {
 
     await db
       .prepare(
-        `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, repeat_days, sort_order, created_at, completed_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, repeat_days, memo, sort_order, created_at, completed_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(id) DO UPDATE SET
            title = excluded.title,
            status = excluded.status,
@@ -407,6 +409,7 @@ async function handleTasksApi(request, db, pathname, cors) {
            weight = excluded.weight,
            tags = excluded.tags,
            repeat_days = excluded.repeat_days,
+           memo = excluded.memo,
            sort_order = excluded.sort_order,
            completed_at = excluded.completed_at,
            updated_at = excluded.updated_at`
@@ -420,6 +423,7 @@ async function handleTasksApi(request, db, pathname, cors) {
         weight,
         JSON.stringify(tags),
         JSON.stringify(repeat_days),
+        memo,
         sort_order,
         created_at,
         completed_at,
@@ -497,6 +501,7 @@ async function handleTasksApi(request, db, pathname, cors) {
       const weight = clamp1to3(raw.weight, 1);
       const tags = normalizeTags(raw.tags);
       const repeat_days = normalizeRepeatDays(raw.repeat_days);
+      const memo = typeof raw.memo === "string" ? raw.memo.slice(0, 20000) : "";
       const sort_order = Number.isFinite(Number(raw.sort_order)) ? Math.trunc(Number(raw.sort_order)) : 0;
       const created_at = String(raw.created_at || nowIso);
       const completed_at =
@@ -504,8 +509,8 @@ async function handleTasksApi(request, db, pathname, cors) {
       stmts.push(
         db
           .prepare(
-            `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, repeat_days, sort_order, created_at, completed_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, repeat_days, memo, sort_order, created_at, completed_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(id) DO UPDATE SET
                title = excluded.title,
                status = excluded.status,
@@ -514,6 +519,7 @@ async function handleTasksApi(request, db, pathname, cors) {
                weight = excluded.weight,
                tags = excluded.tags,
                repeat_days = excluded.repeat_days,
+               memo = excluded.memo,
                sort_order = excluded.sort_order,
                completed_at = excluded.completed_at,
                updated_at = excluded.updated_at`
@@ -527,6 +533,7 @@ async function handleTasksApi(request, db, pathname, cors) {
             weight,
             JSON.stringify(tags),
             JSON.stringify(repeat_days),
+            memo,
             sort_order,
             created_at,
             completed_at,
@@ -594,6 +601,14 @@ async function handleTasksApi(request, db, pathname, cors) {
         body.repeat_days !== undefined
           ? normalizeRepeatDays(body.repeat_days)
           : normalizeRepeatDays(existing.repeat_days);
+      const memo =
+        body.memo !== undefined
+          ? typeof body.memo === "string"
+            ? body.memo.slice(0, 20000)
+            : ""
+          : typeof existing.memo === "string"
+          ? existing.memo
+          : "";
       const sort_order =
         body.sort_order !== undefined && Number.isFinite(Number(body.sort_order))
           ? Math.trunc(Number(body.sort_order))
@@ -613,8 +628,8 @@ async function handleTasksApi(request, db, pathname, cors) {
         .prepare(
           `UPDATE tasks
            SET title = ?1, status = ?2, target_date = ?3, priority = ?4, weight = ?5,
-               tags = ?6, repeat_days = ?7, sort_order = ?8, completed_at = ?9, updated_at = ?10
-           WHERE id = ?11`
+               tags = ?6, repeat_days = ?7, memo = ?8, sort_order = ?9, completed_at = ?10, updated_at = ?11
+           WHERE id = ?12`
         )
         .bind(
           title,
@@ -624,6 +639,7 @@ async function handleTasksApi(request, db, pathname, cors) {
           weight,
           JSON.stringify(tags),
           JSON.stringify(repeat_days),
+          memo,
           sort_order,
           completed_at,
           nowIso,

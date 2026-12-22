@@ -345,6 +345,7 @@
       weight: parsed.weight,
       tags: parsed.tags,
       repeat_days: [],
+      memo: '',
       sort_order: minOrder - 1,
       created_at: now,
       completed_at: null,
@@ -577,6 +578,12 @@
         const repeatHtml = isRepeat
           ? `<span class="pill repeat">↻ 毎${t.repeat_days.map((d) => WEEKDAY_LABELS[d] || '').join('')}</span>`
           : '';
+        const memoText = typeof t.memo === 'string' ? t.memo.trim() : '';
+        const memoBadgeHtml = memoText ? `<span class="pill memo">📝 メモ</span>` : '';
+        const memoFirstLine = memoText ? memoText.split(/\r?\n/)[0].trim() : '';
+        const memoPreviewHtml = memoFirstLine
+          ? `<div class="task-memo-preview">${escapeHtml(memoFirstLine)}</div>`
+          : '';
         const doneTimeHtml =
           isDone && t.completed_at
             ? `<span class="pill done-time">✓ ${escapeHtml(isoToLocalTime(t.completed_at))}</span>`
@@ -601,7 +608,8 @@
             ${checkBtnHtml}
             <div class="task-body" data-action="edit">
               <div class="task-title">${escapeHtml(t.title)}</div>
-              <div class="task-meta">${doneTimeHtml}${dateHtml}${repeatHtml}${tagsHtml}</div>
+              ${memoPreviewHtml}
+              <div class="task-meta">${doneTimeHtml}${dateHtml}${repeatHtml}${memoBadgeHtml}${tagsHtml}</div>
             </div>
             <div class="task-controls">
               <button type="button" class="mini-btn p${t.priority}" data-action="prio" title="優先度変更 (1/2/3)">${pLabel}</button>
@@ -754,6 +762,7 @@
     if (!t) return;
     state.editingId = t.id;
     $('edit-title-input').value = t.title;
+    $('edit-memo-input').value = typeof t.memo === 'string' ? t.memo : '';
     $('edit-tags-input').value = (t.tags || []).join(' ');
     $('edit-priority').value = String(t.priority);
     $('edit-weight').value = String(t.weight);
@@ -763,7 +772,14 @@
       cb.checked = rset.has(Number(cb.value));
     });
     $('edit-modal').classList.remove('hidden');
-    setTimeout(() => $('edit-title-input').focus(), 20);
+    setTimeout(() => {
+      const memoEl = $('edit-memo-input');
+      if (memoEl) {
+        memoEl.focus();
+        const len = memoEl.value.length;
+        try { memoEl.setSelectionRange(len, len); } catch {}
+      }
+    }, 20);
   }
 
   function closeEditModal() {
@@ -873,10 +889,11 @@
   function exportCsv() {
     const scope = getExportScope();
     const list = getExportTasks(scope);
-    const header = ['状態', 'タイトル', '優先度', '重さ', '予定日', 'タグ', '毎週繰り返し', '作成日時', '完了日時'];
+    const header = ['状態', 'タイトル', 'メモ', '優先度', '重さ', '予定日', 'タグ', '毎週繰り返し', '作成日時', '完了日時'];
     const rows = list.map((t) => [
       t.status === 'done' ? '完了' : '未完了',
       t.title,
+      typeof t.memo === 'string' ? t.memo : '',
       t.priority,
       t.weight,
       t.target_date || '',
@@ -897,9 +914,11 @@
       .map((t) => {
         const isDone = t.status === 'done';
         const strike = isDone ? ' style="text-decoration:line-through;color:#666;"' : '';
+        const memoHtml = escapeHtml(typeof t.memo === 'string' ? t.memo : '').replace(/\r?\n/g, '<br/>');
         return `<tr>
           <td>${isDone ? '完了' : '未完了'}</td>
           <td${strike}>${escapeHtml(t.title)}</td>
+          <td>${memoHtml}</td>
           <td>!${t.priority}</td>
           <td>w${t.weight}</td>
           <td>${escapeHtml(t.target_date || '')}</td>
@@ -917,7 +936,7 @@
 <table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-family:sans-serif;font-size:11pt;">
   <thead>
     <tr style="background:#0d1117;color:#ffffff;font-weight:bold;">
-      <th>状態</th><th>タイトル</th><th>優先度</th><th>重さ</th><th>予定日</th><th>タグ</th><th>毎週繰り返し</th><th>作成日時</th><th>完了日時</th>
+      <th>状態</th><th>タイトル</th><th>メモ</th><th>優先度</th><th>重さ</th><th>予定日</th><th>タグ</th><th>毎週繰り返し</th><th>作成日時</th><th>完了日時</th>
     </tr>
   </thead>
   <tbody>${rowsHtml}</tbody>
@@ -949,7 +968,11 @@
       ]
         .filter(Boolean)
         .join(' ');
-      return `- ${box} ${t.title} _(${meta})_`;
+      const line = `- ${box} ${t.title} _(${meta})_`;
+      const memoText = typeof t.memo === 'string' ? t.memo.trim() : '';
+      if (!memoText) return line;
+      const memoLines = memoText.split(/\r?\n/).map((l) => `  > ${l}`);
+      return [line, ...memoLines].join('\n');
     };
     const lines = [`# ${titleMap[scope] || 'TASK-98'}`, ''];
     if (todos.length) {
@@ -1054,6 +1077,7 @@
         weight: tpl.weight,
         tags: [...(tpl.tags || [])],
         repeat_days: [],
+        memo: typeof tpl.memo === 'string' ? tpl.memo : '',
         sort_order: Number.isFinite(Number(tpl.sort_order)) ? Number(tpl.sort_order) : 0,
         created_at: now,
         completed_at: null,
@@ -1694,6 +1718,7 @@
       const prev = { ...t, tags: [...(t.tags || [])] };
       const title = $('edit-title-input').value.trim();
       if (!title) return;
+      const memo = $('edit-memo-input').value;
       const tags = $('edit-tags-input')
         .value.replace(/[,、\u3000]/g, ' ')
         .split(/\s+/)
@@ -1706,6 +1731,7 @@
         document.querySelectorAll('#edit-repeat-days input[type="checkbox"]:checked')
       ).map((cb) => Number(cb.value));
       t.title = title;
+      t.memo = memo;
       t.tags = Array.from(new Set(tags));
       t.priority = priority;
       t.weight = weight;
@@ -1716,7 +1742,7 @@
       saveCache();
       closeEditModal();
       render();
-      pushPatch(t.id, { title: t.title, tags: t.tags, priority, weight, target_date, repeat_days });
+      pushPatch(t.id, { title: t.title, memo, tags: t.tags, priority, weight, target_date, repeat_days });
     });
     $('edit-cancel').addEventListener('click', closeEditModal);
 
