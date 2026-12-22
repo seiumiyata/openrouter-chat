@@ -55,6 +55,63 @@
         <button id="fk-menu" class="fkey" type="button"><span class="fk-num">ESC</span>MENU</button>
       </nav>
     </div>
+
+    <!-- Smartphone portrait virtual keypad (hidden on PC / landscape) -->
+    <section id="mobile-keypad" class="mobile-keypad" aria-label="モバイル用キーパッド">
+      <div class="mk-row mk-util">
+        <button class="mk-btn mk-sys" type="button" data-key="Escape">ESC</button>
+        <button class="mk-btn mk-sys" type="button" data-key="Tab">TAB</button>
+        <button class="mk-btn mk-sys" type="button" data-key=" ">SPC</button>
+        <button class="mk-btn mk-sys" type="button" data-key="Backspace">BS</button>
+        <button class="mk-btn mk-enter" type="button" data-key="Enter">ENTER</button>
+      </div>
+
+      <div class="mk-main">
+        <div class="mk-dpad" aria-label="方向キー">
+          <span></span>
+          <button class="mk-btn mk-dir" type="button" data-key="ArrowUp">▲</button>
+          <span></span>
+          <button class="mk-btn mk-dir" type="button" data-key="ArrowLeft">◀</button>
+          <button class="mk-btn mk-dir mk-center" type="button" data-key="Enter">●</button>
+          <button class="mk-btn mk-dir" type="button" data-key="ArrowRight">▶</button>
+          <span></span>
+          <button class="mk-btn mk-dir" type="button" data-key="ArrowDown">▼</button>
+          <span></span>
+        </div>
+
+        <div class="mk-numpad" aria-label="テンキー">
+          <button class="mk-btn" type="button" data-key="7">7</button>
+          <button class="mk-btn" type="button" data-key="8">8</button>
+          <button class="mk-btn" type="button" data-key="9">9</button>
+          <button class="mk-btn" type="button" data-key="4">4</button>
+          <button class="mk-btn" type="button" data-key="5">5</button>
+          <button class="mk-btn" type="button" data-key="6">6</button>
+          <button class="mk-btn" type="button" data-key="1">1</button>
+          <button class="mk-btn" type="button" data-key="2">2</button>
+          <button class="mk-btn" type="button" data-key="3">3</button>
+          <button class="mk-btn mk-sub" type="button" data-key="<">&lt;</button>
+          <button class="mk-btn" type="button" data-key="0">0</button>
+          <button class="mk-btn mk-sub" type="button" data-key=">">&gt;</button>
+        </div>
+      </div>
+
+      <div class="mk-row mk-act">
+        <button class="mk-btn mk-sub" type="button" data-key="q">Q</button>
+        <button class="mk-btn mk-sub" type="button" data-key="w">W</button>
+        <button class="mk-btn mk-sub" type="button" data-key="e">E</button>
+        <button class="mk-btn mk-sub" type="button" data-key="r">R</button>
+        <button class="mk-btn mk-sub" type="button" data-key="t">T</button>
+        <button class="mk-btn mk-sub" type="button" data-key="p">P</button>
+      </div>
+      <div class="mk-row mk-act">
+        <button class="mk-btn mk-sub" type="button" data-key="c">C</button>
+        <button class="mk-btn mk-sub" type="button" data-key="n">N</button>
+        <button class="mk-btn mk-sub" type="button" data-key="m">M</button>
+        <button class="mk-btn mk-sub" type="button" data-key="g">G</button>
+        <button class="mk-btn mk-sub" type="button" data-key="l">L</button>
+        <button class="mk-btn mk-sub" type="button" data-key="x">X</button>
+      </div>
+    </section>
   </main>
 
   <script>
@@ -63,6 +120,45 @@
         navigator.serviceWorker.register('./sw.js').catch(() => {});
       });
     }
+
+    (() => {
+      const pad = document.getElementById('mobile-keypad');
+      if (!pad) return;
+
+      const dispatchKey = (type, key) => {
+        const target = document.activeElement && document.activeElement.tagName === 'INPUT'
+          ? document.activeElement
+          : document;
+        const ev = new KeyboardEvent(type, {
+          key,
+          bubbles: true,
+          cancelable: true,
+        });
+        target.dispatchEvent(ev);
+      };
+
+      const activePointers = new Map();
+      pad.addEventListener('pointerdown', (e) => {
+        const btn = e.target.closest('button[data-key]');
+        if (!btn) return;
+        e.preventDefault();
+        const key = btn.dataset.key;
+        btn.classList.add('pressed');
+        activePointers.set(e.pointerId, { btn, key });
+        try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+        dispatchKey('keydown', key);
+      });
+
+      const release = (e) => {
+        const info = activePointers.get(e.pointerId);
+        if (!info) return;
+        activePointers.delete(e.pointerId);
+        info.btn.classList.remove('pressed');
+        dispatchKey('keyup', info.key);
+      };
+      pad.addEventListener('pointerup', release);
+      pad.addEventListener('pointercancel', release);
+    })();
   </script>
 </body>
 </html>
