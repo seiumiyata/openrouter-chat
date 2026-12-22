@@ -3548,11 +3548,14 @@ mod app {
                             "Escape" | "0" => { ev.prevent_default(); st.wiz_98.view = WizView::Town; }
                             "1" => { ev.prevent_default(); st.wiz_98.temple_resurrect(); }
                             "2" => { ev.prevent_default(); st.wiz_98.temple_cure(); }
+                            "3" => { ev.prevent_default(); st.wiz_98.temple_bless(); }
                             _ => return,
                         },
                         WizView::Inn => match key.as_str() {
                             "Escape" | "0" => { ev.prevent_default(); st.wiz_98.view = WizView::Town; }
-                            "1" | "Enter" => { ev.prevent_default(); st.wiz_98.stay_inn(); }
+                            "1" => { ev.prevent_default(); st.wiz_98.stay_inn_tier(0); }
+                            "2" | "Enter" => { ev.prevent_default(); st.wiz_98.stay_inn_tier(1); }
+                            "3" => { ev.prevent_default(); st.wiz_98.stay_inn_tier(2); }
                             _ => return,
                         },
                         WizView::Maze => {
@@ -3571,6 +3574,9 @@ mod app {
                                     "4" => { ev.prevent_default(); st.wiz_98.cmd_heal(); }
                                     "5" => { ev.prevent_default(); st.wiz_98.cmd_cure(); }
                                     "6" => { ev.prevent_default(); st.wiz_98.cmd_run(); }
+                                    "7" => { ev.prevent_default(); st.wiz_98.cmd_sleep(); }
+                                    "8" => { ev.prevent_default(); st.wiz_98.cmd_guard(); }
+                                    "Tab" => { ev.prevent_default(); st.wiz_98.cycle_target(); }
                                     "p" | "P" => { ev.prevent_default(); st.wiz_98.use_potion(); }
                                     _ => return,
                                 }

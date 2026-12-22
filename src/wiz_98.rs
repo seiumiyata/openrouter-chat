@@ -367,6 +367,8 @@ pub struct WizEnemy {
     pub poison_atk: bool,
     pub paralyze_atk: bool,
     pub is_boss: bool,
+    #[serde(default)]
+    pub asleep: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1199,6 +1201,7 @@ impl Wiz98 {
                 poison_atk: false,
                 paralyze_atk: true,
                 is_boss: true,
+                asleep: false,
             });
             self.log("★ ラスボス「黒炎の古竜」が現れた！！");
         } else {
@@ -1213,6 +1216,7 @@ impl Wiz98 {
                 poison_atk: true,
                 paralyze_atk: true,
                 is_boss: true,
+                asleep: false,
             });
             self.log("★ 中ボス「漆黒の死神」が立ち塞がった！");
         }
@@ -1252,6 +1256,7 @@ impl Wiz98 {
                 poison_atk: psn,
                 paralyze_atk: par,
                 is_boss: false,
+                asleep: false,
             });
         }
         let head = self.enemies[0].name.clone();
@@ -1277,9 +1282,35 @@ impl Wiz98 {
         }
     }
 
+    pub fn party_ac(&self) -> i32 {
+        let armor_eq = self.eq_armor.as_ref().map(|i| i.power()).unwrap_or(0);
+        let avg_agi: i32 = if self.party.is_empty() {
+            0
+        } else {
+            self.party.iter().map(|m| m.stats[4] as i32).sum::<i32>() / self.party.len() as i32
+        };
+        (10 - (self.armor_tier as i32 * 2) - armor_eq / 4 - (avg_agi - 8) / 2).max(-6)
+    }
+
     fn enemy_turn(&mut self) {
+        self.enemy_turn_with_guard(false);
+    }
+
+    fn enemy_turn_with_guard(&mut self, guarding: bool) {
+        let ac_reduce = (10 - self.party_ac()).max(0) / 3;
         let mut logs: Vec<String> = Vec::new();
         for i in 0..self.enemies.len() {
+            if self.enemies[i].asleep {
+                if self.rng.range(0, 100) < 30 {
+                    self.enemies[i].asleep = false;
+                    let ename = self.enemies[i].name.clone();
+                    logs.push(format!("{ename}は目を覚ました！"));
+                } else {
+                    let ename = self.enemies[i].name.clone();
+                    logs.push(format!("{ename}は眠っている…"));
+                }
+                continue;
+            }
             let alive: Vec<usize> = self
                 .party
                 .iter()
@@ -1296,7 +1327,10 @@ impl Wiz98 {
             let ename = self.enemies[i].name.clone();
             let psn = self.enemies[i].poison_atk;
             let par = self.enemies[i].paralyze_atk;
-            let dmg = (eatk + self.rng.range(0, 5) as i32 - 2).max(2);
+            let mut dmg = (eatk + self.rng.range(0, 5) as i32 - 2 - ac_reduce).max(1);
+            if guarding {
+                dmg = (dmg / 2).max(1);
+            }
             let m = &mut self.party[ti];
             m.hp = (m.hp - dmg).max(0);
             let mname = m.name.clone();
@@ -1489,6 +1523,52 @@ impl Wiz98 {
         } else {
             self.log("逃げられなかった！");
             self.enemy_turn();
+        }
+    }
+
+    /// `7`: Katino (Sleep group crowd control)
+    pub fn cmd_sleep(&mut self) {
+        if self.game_over || self.victory || self.enemies.is_empty() { return; }
+        let Some(ci) = self.party.iter().position(|m| m.hp > 0 && !m.paralyzed && m.mp >= 6) else {
+            self.log("睡眠魔法(MP6)を唱えられる仲間がいない！");
+            return;
+        };
+        self.party[ci].mp -= 6;
+        let cname = self.party[ci].name.clone();
+        let mut hit = 0usize;
+        for e in &mut self.enemies {
+            let chance = if e.is_boss { 25 } else { 70 };
+            if self.rng.range(0, 100) < chance {
+                e.asleep = true;
+                hit += 1;
+            }
+        }
+        if hit > 0 {
+            self.log(format!("{cname}のカティノ！ 敵 {hit}体を眠らせた！"));
+        } else {
+            self.log(format!("{cname}のカティノ！ しかし効かなかった！"));
+        }
+        self.enemy_turn();
+    }
+
+    /// `8`: Guard (halve incoming damage this turn & recover 4 MP)
+    pub fn cmd_guard(&mut self) {
+        if self.game_over || self.victory || self.enemies.is_empty() { return; }
+        for m in &mut self.party {
+            if m.hp > 0 && !m.paralyzed {
+                m.mp = (m.mp + 4).min(m.max_mp);
+            }
+        }
+        self.log("全員で防御の構え！(被ダメ半減・MP+4)");
+        self.enemy_turn_with_guard(true);
+    }
+
+    /// `Tab`: Cycle target enemy to the front slot
+    pub fn cycle_target(&mut self) {
+        if self.enemies.len() > 1 {
+            self.enemies.rotate_left(1);
+            let name = self.enemies[0].name.clone();
+            self.log(format!("攻撃対象 → {name}"));
         }
     }
 
@@ -1905,11 +1985,53 @@ impl Wiz98 {
         self.log("カント寺院の祈りで HP・状態異常を完治した！");
     }
 
+    pub fn temple_bless(&mut self) {
+        if self.gold < 50 { self.log("お布施が足りない！ (50G)"); return; }
+        self.gold -= 50;
+        for m in &mut self.party {
+            if m.hp > 0 { m.atk += 2; m.max_hp += 4; m.hp = m.max_hp; }
+        }
+        self.log("カント寺院の戦いの祈り！ 生存者 全員 攻+2 / 最大HP+4！");
+    }
+
     pub fn stay_inn(&mut self) {
-        if self.gold < 20 { self.log("宿代が足りない！ (20G)"); return; }
-        self.gold -= 20;
-        self.heal_all_full();
-        self.log("宿泊完了！ HP/MP/状態異常 全回復＆自動セーブ！");
+        self.stay_inn_tier(1);
+    }
+
+    pub fn stay_inn_tier(&mut self, tier: u8) {
+        match tier {
+            0 => {
+                // Stable (free, light recovery)
+                for m in &mut self.party {
+                    if m.hp > 0 {
+                        m.hp = (m.hp + m.max_hp / 4).min(m.max_hp);
+                        m.mp = (m.mp + m.max_mp / 4).min(m.max_mp);
+                    }
+                }
+                self.log("馬小屋で仮眠した。(無料・HP/MP 25%回復)");
+            }
+            2 => {
+                // Royal Suite (60G, full recovery + cure + small permanent vitality boost)
+                if self.gold < 60 { self.log("宿代が足りない！ (60G)"); return; }
+                self.gold -= 60;
+                for m in &mut self.party {
+                    if m.hp > 0 {
+                        m.max_hp += 4;
+                        m.hp = m.max_hp;
+                        m.mp = m.max_mp;
+                        m.poisoned = false;
+                        m.paralyzed = false;
+                    }
+                }
+                self.log("スイートルーム宿泊！ 全回復・完治・最大HP+4！(60G)");
+            }
+            _ => {
+                if self.gold < 20 { self.log("宿代が足りない！ (20G)"); return; }
+                self.gold -= 20;
+                self.heal_all_full();
+                self.log("相部屋で宿泊！ HP/MP/状態異常 全回復＆自動セーブ！(20G)");
+            }
+        }
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -1987,28 +2109,31 @@ impl Wiz98 {
                     format!("[4]鍛錬 / [R]転職  {} ({}・{}・{}) LV{} HP:{}/{} MP:{}", self.party[3].name, self.party[3].race.label(), self.party[3].alignment.label(), self.party[3].job.label(), self.party[3].lv, self.party[3].hp, self.party[3].max_hp, self.party[3].max_mp),
                 ],
             ),
-            WizView::Boltac => (
-                "ボルタック商店 — BOLTAC'S TRADING POST",
-                vec![
-                    format!("金: {}G  秘薬: {}  巻物: {}  未鑑定: {}  鑑定済: {}", self.gold, self.potions, self.return_scrolls, self.unidentified_count(), self.bag.iter().filter(|i| i.identified).count()),
-                    "[1] ブロードソード    (全員 攻撃+4)     — 120G".into(),
-                    "[2] ミスリルブレード  (全員 攻撃+8)     — 280G".into(),
-                    "[3] チェインメイル    (全員 HP+16)      — 140G".into(),
-                    "[4] プレートアーマー  (全員 HP+30)      — 300G".into(),
-                    "[5] 回復の秘薬        (迷宮でP:全回復)  —  60G".into(),
-                    "[8] 帰還の巻物        (迷宮でT:緊急帰還)— 120G".into(),
-                    "[6] 鑑定(30G)  [7] 余剰売却  [ESC/0] 戻る".into(),
-                ],
-            ),
+            WizView::Boltac => {
+                let w = self.eq_weapon.as_ref().map(|i| format!("{} (+{})", i.name, i.power())).unwrap_or_else(|| "なし".into());
+                let a = self.eq_armor.as_ref().map(|i| format!("{} (+{})", i.name, i.power())).unwrap_or_else(|| "なし".into());
+                let r = self.eq_ring.as_ref().map(|i| format!("{} (+{})", i.name, i.power())).unwrap_or_else(|| "なし".into());
+                (
+                    "ボルタック商店 — BOLTAC'S TRADING POST",
+                    vec![
+                        format!("AC:{} 金:{}G 秘薬:{} 巻物:{} | 装備: 武器[{w}] 防具[{a}] 指[{r}]", self.party_ac(), self.gold, self.potions, self.return_scrolls),
+                        "[1] ブロードソード (攻+4) 120G  |  [2] ミスリル (攻+8) 280G".into(),
+                        "[3] チェインメイル (HP+16)140G  |  [4] プレート (HP+30)300G".into(),
+                        "[5] 回復の秘薬 (P:全回復)  60G  |  [8] 帰還の巻物 (T)  120G".into(),
+                        format!("[6] 未鑑定品を鑑定 (残{}個・30G・強ければ自動装備)", self.unidentified_count()),
+                        format!("[7] 鑑定済の余剰品を売却 ({}個)   [ESC/0] 戻る", self.bag.iter().filter(|i| i.identified).count()),
+                    ],
+                )
+            }
             WizView::Temple => (
                 "カント寺院 — TEMPLE OF CANT",
                 vec![
-                    format!("所持金: {}G", self.gold),
+                    format!("所持金: {}G   現在AC: {}", self.gold, self.party_ac()),
                     "「迷いし魂に、聖なる導きを…」".into(),
                     "".into(),
-                    "[1] 蘇生の祈り (倒れた仲間を復活) — 50G×LV".into(),
-                    "[2] 癒やしの祈り (HP/毒/麻痺 完治) — 30G".into(),
-                    "".into(),
+                    "[1] 蘇生の祈り   (倒れた仲間を復活)        — 50G×LV".into(),
+                    "[2] 癒やしの祈り (HP/毒/麻痺 完治)         — 30G".into(),
+                    "[3] 戦いの祈り   (生存者 攻+2 / 最大HP+4)  — 50G".into(),
                     "[ESC / 0] 城下町へ戻る".into(),
                 ],
             ),
@@ -2018,8 +2143,9 @@ impl Wiz98 {
                     format!("所持金: {}G", self.gold),
                     "「旅の疲れを癒やしていきなされ。」".into(),
                     "".into(),
-                    "[1] 宿泊する (HP/MP/状態異常 全回復 & セーブ) — 20G".into(),
-                    "".into(),
+                    "[1] 馬小屋     (無料 — HP/MP 25%回復)".into(),
+                    "[2] 相部屋     (20G  — HP/MP/状態異常 全回復)".into(),
+                    "[3] スイート   (60G  — 全回復・完治・最大HP+4)".into(),
                     "[ESC / 0] 城下町へ戻る".into(),
                 ],
             ),
@@ -2271,9 +2397,18 @@ impl Wiz98 {
             ctx.set_fill_style_str("#666688");
             let _ = ctx.fill_text("DARK ZONE — 漆黒の闇", vx + 114.0, vy + 132.0);
         } else {
-            ctx.set_fill_style_str("#0b0c18");
+            let (ceil_col, floor_col, wall_colors, side_colors, edge_col) = if self.floor >= 10 {
+                ("#1a0709", "#240c0c", ["#6b1c1c", "#4f1414", "#380d0d", "#240808"], ["#521515", "#3b0e0e", "#280909", "#1a0606"], "#ff5c5c")
+            } else if self.floor >= 7 {
+                ("#0d0818", "#161022", ["#3f246b", "#2f1a52", "#22123c", "#160b28"], ["#301b52", "#23133d", "#180d2a", "#10081c"], "#a86bff")
+            } else if self.floor >= 4 {
+                ("#071412", "#0f1c18", ["#1c5a4f", "#14423b", "#0e2f2a", "#081e1b"], ["#15453c", "#0f332c", "#0a241f", "#061714"], "#42d9b8")
+            } else {
+                ("#0b0c18", "#141219", ["#25337a", "#1c265e", "#141b44", "#0d122e"], ["#1b255c", "#141c46", "#0e1432", "#090d20"], "#5e84ff")
+            };
+            ctx.set_fill_style_str(ceil_col);
             ctx.fill_rect(vx, vy, vw, vh * 0.5);
-            ctx.set_fill_style_str("#141219");
+            ctx.set_fill_style_str(floor_col);
             ctx.fill_rect(vx, vy + vh * 0.5, vw, vh * 0.5);
 
             let rects = [
@@ -2283,8 +2418,6 @@ impl Wiz98 {
                 (vx + 144.0, vy + 94.0, vw - 288.0, vh - 188.0),
                 (vx + 168.0, vy + 110.0, vw - 336.0, vh - 220.0),
             ];
-            let wall_colors = ["#25337a", "#1c265e", "#141b44", "#0d122e"];
-            let side_colors = ["#1b255c", "#141c46", "#0e1432", "#090d20"];
 
             let (fdx, fdy) = self.dir.dx_dy();
             let (ldx, ldy) = self.dir.left().dx_dy();
@@ -2313,7 +2446,7 @@ impl Wiz98 {
                     ctx.line_to(ox, oy + oh);
                     ctx.close_path();
                     ctx.fill();
-                    ctx.set_stroke_style_str("#4f6dff");
+                    ctx.set_stroke_style_str(edge_col);
                     ctx.stroke();
                 }
                 if self.tile_at(cx + rdx, cy + rdy) == WizTile::Wall {
@@ -2325,28 +2458,62 @@ impl Wiz98 {
                     ctx.line_to(ox + ow, oy + oh);
                     ctx.close_path();
                     ctx.fill();
-                    ctx.set_stroke_style_str("#4f6dff");
+                    ctx.set_stroke_style_str(edge_col);
                     ctx.stroke();
                 }
                 let ahead = self.tile_at(cx + fdx, cy + fdy);
-                if ahead == WizTile::Wall {
-                    ctx.set_fill_style_str(wall_colors[d]);
-                    ctx.fill_rect(ix, iy, iw, ih);
-                    ctx.set_stroke_style_str("#5e84ff");
-                    ctx.stroke_rect(ix, iy, iw, ih);
-                    ctx.set_stroke_style_str("rgba(0,0,0,0.45)");
-                    for r in 1..4 {
-                        let ly = iy + (ih / 4.0) * r as f64;
+                match ahead {
+                    WizTile::Wall => {
+                        ctx.set_fill_style_str(wall_colors[d]);
+                        ctx.fill_rect(ix, iy, iw, ih);
+                        ctx.set_stroke_style_str(edge_col);
+                        ctx.stroke_rect(ix, iy, iw, ih);
+                        ctx.set_stroke_style_str("rgba(0,0,0,0.45)");
+                        for r in 1..4 {
+                            let ly = iy + (ih / 4.0) * r as f64;
+                            ctx.begin_path();
+                            ctx.move_to(ix, ly);
+                            ctx.line_to(ix + iw, ly);
+                            ctx.stroke();
+                        }
+                    }
+                    WizTile::Door => {
+                        ctx.set_fill_style_str("#5c3a21");
+                        ctx.fill_rect(ix + iw * 0.25, iy + ih * 0.18, iw * 0.5, ih * 0.82);
+                        ctx.set_stroke_style_str("#c49a6c");
+                        ctx.stroke_rect(ix + iw * 0.25, iy + ih * 0.18, iw * 0.5, ih * 0.82);
+                    }
+                    WizTile::Chest => {
+                        ctx.set_fill_style_str("#8f5212");
+                        ctx.fill_rect(ix + iw * 0.34, iy + ih * 0.72, iw * 0.32, ih * 0.24);
+                        ctx.set_stroke_style_str("#ffd84d");
+                        ctx.stroke_rect(ix + iw * 0.34, iy + ih * 0.72, iw * 0.32, ih * 0.24);
+                    }
+                    WizTile::Event => {
+                        ctx.set_fill_style_str("rgba(84,255,255,0.45)");
+                        ctx.fill_rect(ix + iw * 0.42, iy + ih * 0.26, iw * 0.16, ih * 0.72);
+                        ctx.set_stroke_style_str("#54ffff");
+                        ctx.stroke_rect(ix + iw * 0.42, iy + ih * 0.26, iw * 0.16, ih * 0.72);
+                    }
+                    WizTile::StairsUp => {
+                        ctx.set_fill_style_str("rgba(84,255,170,0.28)");
+                        ctx.fill_rect(ix + iw * 0.28, iy + ih * 0.06, iw * 0.44, ih * 0.35);
+                        ctx.set_stroke_style_str("#54ffaa");
+                        ctx.stroke_rect(ix + iw * 0.28, iy + ih * 0.06, iw * 0.44, ih * 0.35);
+                    }
+                    WizTile::StairsDown => {
+                        ctx.set_fill_style_str("rgba(255,216,77,0.28)");
+                        ctx.fill_rect(ix + iw * 0.28, iy + ih * 0.78, iw * 0.44, ih * 0.20);
+                        ctx.set_stroke_style_str("#ffd84d");
+                        ctx.stroke_rect(ix + iw * 0.28, iy + ih * 0.78, iw * 0.44, ih * 0.20);
+                    }
+                    WizTile::Warp => {
+                        ctx.set_stroke_style_str("#ff54ff");
                         ctx.begin_path();
-                        ctx.move_to(ix, ly);
-                        ctx.line_to(ix + iw, ly);
+                        let _ = ctx.ellipse(ix + iw * 0.5, iy + ih * 0.55, iw * 0.22, ih * 0.30, 0.0, 0.0, std::f64::consts::TAU);
                         ctx.stroke();
                     }
-                } else if ahead == WizTile::Door {
-                    ctx.set_fill_style_str("#5c3a21");
-                    ctx.fill_rect(ix + iw * 0.25, iy + ih * 0.18, iw * 0.5, ih * 0.82);
-                    ctx.set_stroke_style_str("#c49a6c");
-                    ctx.stroke_rect(ix + iw * 0.25, iy + ih * 0.18, iw * 0.5, ih * 0.82);
+                    _ => {}
                 }
             }
         }
@@ -2414,8 +2581,10 @@ impl Wiz98 {
             ctx.set_font("bold 11px monospace");
             for (i, e) in self.enemies.iter().enumerate() {
                 let y = vy + 22.0 + i as f64 * 14.0;
-                ctx.set_fill_style_str(if i == 0 { "#ffd84d" } else { "#f0e6d2" });
-                let _ = ctx.fill_text(&format!("{}  HP:{}/{}", e.name, e.hp.max(0), e.max_hp), vx + 20.0, y);
+                ctx.set_fill_style_str(if e.asleep { "#54ffff" } else if i == 0 { "#ffd84d" } else { "#f0e6d2" });
+                let arrow = if i == 0 { "▶" } else { " " };
+                let slp = if e.asleep { " [眠]" } else { "" };
+                let _ = ctx.fill_text(&format!("{arrow}{}  HP:{}/{}{slp}", e.name, e.hp.max(0), e.max_hp), vx + 16.0, y);
             }
         }
 
@@ -2430,7 +2599,7 @@ impl Wiz98 {
         ctx.stroke_rect(420.0, 10.0, 210.0, 264.0);
         ctx.set_font("bold 12px monospace");
         ctx.set_fill_style_str("#ffff54");
-        let _ = ctx.fill_text(&format!("WIZ-98  B{}F/10  [{}]", self.floor, self.dir.label()), 430.0, 28.0);
+        let _ = ctx.fill_text(&format!("B{}F X:{:02} Y:{:02} [{}]", self.floor, self.px, self.py, self.dir.label()), 430.0, 28.0);
 
         let mx0 = 434.0;
         let my0 = 38.0;
@@ -2467,9 +2636,9 @@ impl Wiz98 {
 
         ctx.set_font("10px monospace");
         ctx.set_fill_style_str("#f0e6d2");
-        let _ = ctx.fill_text(&format!("GOLD:{}G  秘薬:{}  未鑑定:{}", self.gold, self.potions, self.unidentified_count()), 428.0, 234.0);
-        let _ = ctx.fill_text(&format!("勝利:{}  最深:B{}F  EXP:{}/{}", self.battles_won, self.best_floor, self.exp, self.next_exp), 428.0, 250.0);
-        let _ = ctx.fill_text("黄:階段 橙:箱 水:碑 紫:ワ 緑:回", 428.0, 266.0);
+        let _ = ctx.fill_text(&format!("G:{} AC:{} 薬:{} 巻:{}", self.gold, self.party_ac(), self.potions, self.return_scrolls), 428.0, 234.0);
+        let _ = ctx.fill_text(&format!("勝:{} 最深:B{}F 未鑑:{}", self.battles_won, self.best_floor, self.unidentified_count()), 428.0, 250.0);
+        let _ = ctx.fill_text("黄:降 緑:昇 橙:箱 水:碑 紫:ワ", 428.0, 266.0);
 
         self.draw_party_and_log(ctx);
 
@@ -2478,11 +2647,11 @@ impl Wiz98 {
         } else if self.victory {
             "★CLEAR! [R] もう一回 [T] 町へ"
         } else if !self.enemies.is_empty() {
-            "[1]攻撃 [2]火炎 [3]雷撃 [4]回復 [5]解毒 [6]逃走"
+            "[1]攻 [2]炎 [3]雷 [4]回 [5]浄 [6]逃 [7]眠 [8]防 [Tab]対象"
         } else if self.pending_trap.is_some() {
             "[1]解除 [2]強制開封 [3]立ち去る"
         } else {
-            "[↑W]前進 [←→AD]旋回 [C]休憩 [P]秘薬 [T]町 [>]階段"
+            "[↑W]前進 [←→AD]旋回 [<>]階段 [C]休 [P]薬 [T]帰還"
         };
         ctx.set_font("bold 10px monospace");
         ctx.set_fill_style_str("#54ffff");
