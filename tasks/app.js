@@ -268,20 +268,32 @@
             (t.target_date === today || isoToLocalDate(t.completed_at) === today))
       );
     } else {
-      list = state.tasks.filter((t) => t.status === 'todo');
+      list = state.tasks.filter(
+        (t) =>
+          t.status === 'todo' ||
+          (Array.isArray(t.repeat_days) && t.repeat_days.length > 0)
+      );
       if (state.filterWaiting) {
-        list = list.filter((t) => !t.target_date);
+        list = list.filter(
+          (t) => !t.target_date || (Array.isArray(t.repeat_days) && t.repeat_days.length > 0)
+        );
       }
       if (state.filterTag) {
         list = list.filter((t) => (t.tags || []).includes(state.filterTag));
       }
     }
     return list.sort((a, b) => {
-      const ad = a.status === 'done' ? 1 : 0;
-      const bd = b.status === 'done' ? 1 : 0;
-      if (ad !== bd) return ad - bd;
-      if (ad === 1) {
-        return (b.completed_at || '').localeCompare(a.completed_at || '');
+      if (state.view === 'today') {
+        const ad = a.status === 'done' ? 1 : 0;
+        const bd = b.status === 'done' ? 1 : 0;
+        if (ad !== bd) return ad - bd;
+        if (ad === 1) {
+          return (b.completed_at || '').localeCompare(a.completed_at || '');
+        }
+      } else {
+        const ar = Array.isArray(a.repeat_days) && a.repeat_days.length > 0 ? 1 : 0;
+        const br = Array.isArray(b.repeat_days) && b.repeat_days.length > 0 ? 1 : 0;
+        if (ar !== br) return ar - br;
       }
       const ao = Number.isFinite(Number(a.sort_order)) ? Number(a.sort_order) : 0;
       const bo = Number.isFinite(Number(b.sort_order)) ? Number(b.sort_order) : 0;
@@ -537,45 +549,56 @@
 
     empty.classList.add('hidden');
     const doneCount = list.filter((t) => t.status === 'done').length;
+    const repeatCount = isMaster
+      ? list.filter((t) => Array.isArray(t.repeat_days) && t.repeat_days.length > 0).length
+      : 0;
     let doneHeaderShown = false;
+    let repeatHeaderShown = false;
     wrap.innerHTML = list
       .map((t) => {
-        const isDone = t.status === 'done';
+        const isRepeat = Array.isArray(t.repeat_days) && t.repeat_days.length > 0;
+        const isDone = t.status === 'done' && !(isMaster && isRepeat);
         let dividerHtml = '';
-        if (isDone && !doneHeaderShown && !isMaster) {
+        if (isMaster && isRepeat && !repeatHeaderShown) {
+          repeatHeaderShown = true;
+          dividerHtml = `<div class="done-divider">↻ 定期タスク（常時表示・クリックで設定編集） (${repeatCount}件)</div>`;
+        } else if (isDone && !doneHeaderShown && !isMaster) {
           doneHeaderShown = true;
           dividerHtml = `<div class="done-divider">完了済み (${doneCount}件)</div>`;
         }
         const sel = t.id === state.selectedId ? 'selected' : '';
         const isToday = t.target_date === today;
-        const isOver = !isDone && t.target_date && t.target_date < today;
+        const isOver = !isDone && !isRepeat && t.target_date && t.target_date < today;
         const pLabel = `!${t.priority}`;
         const wLabel = `w${t.weight}`;
         const tagsHtml = (t.tags || [])
           .map((tag) => `<span class="pill tag">#${escapeHtml(tag)}</span>`)
           .join('');
-        const repeatHtml =
-          Array.isArray(t.repeat_days) && t.repeat_days.length
-            ? `<span class="pill repeat">↻ ${t.repeat_days.map((d) => WEEKDAY_LABELS[d] || '').join('')}</span>`
-            : '';
+        const repeatHtml = isRepeat
+          ? `<span class="pill repeat">↻ 毎${t.repeat_days.map((d) => WEEKDAY_LABELS[d] || '').join('')}</span>`
+          : '';
         const doneTimeHtml =
           isDone && t.completed_at
             ? `<span class="pill done-time">✓ ${escapeHtml(isoToLocalTime(t.completed_at))}</span>`
             : '';
         const dateHtml = isOver
           ? `<span class="pill overdue">${escapeHtml(t.target_date)} 期限超過</span>`
-          : isToday && isMaster
+          : isToday && isMaster && !isRepeat
           ? `<span class="pill today">Today</span>`
-          : t.target_date && isMaster
+          : t.target_date && isMaster && !isRepeat
           ? `<span class="pill">${escapeHtml(t.target_date)}</span>`
           : '';
-        const handleHtml = isDone
+        const handleHtml = isDone || (isMaster && isRepeat)
           ? `<span class="drag-handle" style="visibility:hidden" aria-hidden="true">⋮⋮</span>`
           : `<span class="drag-handle" data-action="drag" title="ドラッグで順番入替 (PC: Shift+↑↓)" aria-label="順番入替">⋮⋮</span>`;
+        const checkBtnHtml =
+          isMaster && isRepeat
+            ? `<button type="button" class="check-btn" data-action="edit" title="定期タスクを編集 (e)" aria-label="定期タスクを編集">↻</button>`
+            : `<button type="button" class="check-btn ${isDone ? 'checked' : ''}" data-action="done" title="${isDone ? '未完了に戻す (Space / x)' : '完了 (Space / x)'}" aria-label="${isDone ? '未完了に戻す' : '完了'}">✓</button>`;
         return `${dividerHtml}
           <div class="task-row ${sel} ${isOver ? 'overdue' : ''} ${isDone ? 'done' : ''}" data-id="${escapeHtml(t.id)}" role="listitem">
             ${handleHtml}
-            <button type="button" class="check-btn ${isDone ? 'checked' : ''}" data-action="done" title="${isDone ? '未完了に戻す (Space / x)' : '完了 (Space / x)'}" aria-label="${isDone ? '未完了に戻す' : '完了'}">✓</button>
+            ${checkBtnHtml}
             <div class="task-body" data-action="edit">
               <div class="task-title">${escapeHtml(t.title)}</div>
               <div class="task-meta">${doneTimeHtml}${dateHtml}${repeatHtml}${tagsHtml}</div>
