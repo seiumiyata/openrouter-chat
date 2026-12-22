@@ -92,7 +92,103 @@ pub enum JobClass {
     Ninja,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Race {
+    #[default]
+    Human,
+    Elf,
+    Dwarf,
+    Gnome,
+    Hobbit,
+}
+
+impl Race {
+    pub const ALL: [Race; 5] = [Race::Human, Race::Elf, Race::Dwarf, Race::Gnome, Race::Hobbit];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Race::Human => "人間",
+            Race::Elf => "エルフ",
+            Race::Dwarf => "ドワーフ",
+            Race::Gnome => "ノーム",
+            Race::Hobbit => "ホビット",
+        }
+    }
+
+    /// Base stats: [STR, INT, PIE, VIT, AGI, LUC]
+    pub fn base_stats(self) -> [u8; 6] {
+        match self {
+            Race::Human => [8, 8, 5, 8, 8, 9],
+            Race::Elf => [7, 10, 10, 6, 9, 6],
+            Race::Dwarf => [10, 7, 10, 10, 5, 6],
+            Race::Gnome => [7, 7, 10, 8, 10, 7],
+            Race::Hobbit => [5, 7, 7, 6, 10, 15],
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let i = Self::ALL.iter().position(|&r| r == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+
+    pub fn prev(self) -> Self {
+        let i = Self::ALL.iter().position(|&r| r == self).unwrap_or(0);
+        Self::ALL[(i + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Alignment {
+    #[default]
+    Good,
+    Neutral,
+    Evil,
+}
+
+impl Alignment {
+    pub const ALL: [Alignment; 3] = [Alignment::Good, Alignment::Neutral, Alignment::Evil];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Alignment::Good => "善",
+            Alignment::Neutral => "中立",
+            Alignment::Evil => "悪",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Alignment::Good => Alignment::Neutral,
+            Alignment::Neutral => Alignment::Evil,
+            Alignment::Evil => Alignment::Good,
+        }
+    }
+}
+
+pub const STAT_NAMES: [&str; 6] = ["STR(力)", "INT(知)", "PIE(信)", "VIT(体)", "AGI(素)", "LUC(運)"];
+
+pub const CREATOR_NAMES: &[&str] = &[
+    "カイン", "リサ", "セシル", "ミレイ", "バルド", "フィーナ",
+    "レオン", "ノア", "シオン", "ユリア", "ガイア", "エルナ",
+    "オルガ", "ジェイド", "クロエ", "ザックス", "アリア", "ルーク",
+    "レン", "ヴェラ", "ドラン", "セナ", "ハク", "ティナ",
+];
+
+fn default_stats() -> [u8; 6] {
+    [10, 9, 9, 10, 10, 9]
+}
+
 impl JobClass {
+    pub const ALL: [JobClass; 7] = [
+        JobClass::Fighter,
+        JobClass::Knight,
+        JobClass::Thief,
+        JobClass::Priest,
+        JobClass::Mage,
+        JobClass::Samurai,
+        JobClass::Ninja,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             JobClass::Fighter => "戦士",
@@ -114,6 +210,31 @@ impl JobClass {
             JobClass::Mage => JobClass::Samurai,
             JobClass::Samurai => JobClass::Ninja,
             JobClass::Ninja => JobClass::Fighter,
+        }
+    }
+
+    pub fn qualifies(self, s: [u8; 6], a: Alignment) -> bool {
+        let [str_, int_, pie, vit, agi, luc] = s;
+        match self {
+            JobClass::Fighter => str_ >= 11,
+            JobClass::Mage => int_ >= 11,
+            JobClass::Priest => pie >= 11,
+            JobClass::Thief => agi >= 11 && a != Alignment::Good,
+            JobClass::Knight => str_ >= 12 && pie >= 11 && vit >= 12 && a == Alignment::Good,
+            JobClass::Samurai => str_ >= 13 && int_ >= 10 && pie >= 10 && vit >= 11 && agi >= 10 && a != Alignment::Evil,
+            JobClass::Ninja => str_ >= 14 && int_ >= 12 && pie >= 11 && vit >= 13 && agi >= 14 && luc >= 12 && a == Alignment::Evil,
+        }
+    }
+
+    pub fn req_hint(self) -> &'static str {
+        match self {
+            JobClass::Fighter => "STR11+",
+            JobClass::Mage => "INT11+",
+            JobClass::Priest => "PIE11+",
+            JobClass::Thief => "AGI11+ 中立/悪",
+            JobClass::Knight => "S12 P11 V12 善",
+            JobClass::Samurai => "S13 I10 P10 V11 A10 非悪",
+            JobClass::Ninja => "S14 I12 P11 V13 A14 L12 悪",
         }
     }
 
@@ -141,6 +262,12 @@ impl JobClass {
 pub struct PartyMember {
     pub name: String,
     pub job: JobClass,
+    #[serde(default)]
+    pub race: Race,
+    #[serde(default)]
+    pub alignment: Alignment,
+    #[serde(default = "default_stats")]
+    pub stats: [u8; 6],
     pub lv: u32,
     pub hp: i32,
     pub max_hp: i32,
@@ -156,6 +283,44 @@ impl PartyMember {
         Self {
             name: name.to_string(),
             job,
+            race: Race::Human,
+            alignment: Alignment::Good,
+            stats: default_stats(),
+            lv: 1,
+            hp,
+            max_hp: hp,
+            mp,
+            max_mp: mp,
+            atk,
+            poisoned: false,
+            paralyzed: false,
+        }
+    }
+
+    pub fn from_creator(name: String, race: Race, alignment: Alignment, stats: [u8; 6], job: JobClass) -> Self {
+        let [str_, int_, pie, vit, agi, luc] = stats;
+        let base_hp = match job {
+            JobClass::Fighter | JobClass::Knight => 34,
+            JobClass::Samurai | JobClass::Ninja => 30,
+            JobClass::Priest => 26,
+            JobClass::Thief => 24,
+            JobClass::Mage => 20,
+        };
+        let hp = base_hp + vit as i32 * 2;
+        let mp = match job {
+            JobClass::Mage => 18 + int_ as i32 * 2,
+            JobClass::Priest => 16 + pie as i32 * 2,
+            JobClass::Samurai | JobClass::Knight => 8 + int_ as i32,
+            JobClass::Ninja => 6 + pie as i32,
+            _ => 4 + (pie as i32) / 2,
+        };
+        let atk = 6 + (str_ as i32) + (agi as i32) / 4 + (luc as i32) / 6;
+        Self {
+            name,
+            job,
+            race,
+            alignment,
+            stats,
             lv: 1,
             hp,
             max_hp: hp,
@@ -282,9 +447,85 @@ pub enum WizView {
     Town,
     Maze,
     Training,
+    CreateChar,
+    Roster,
     Boltac,
     Temple,
     Inn,
+}
+
+#[derive(Debug, Clone)]
+pub struct CharCreator {
+    pub name_idx: usize,
+    pub race: Race,
+    pub alignment: Alignment,
+    pub base_stats: [u8; 6],
+    pub bonus_pool: u8,
+    pub bonus_total: u8,
+    pub alloc: [u8; 6],
+    pub stat_cursor: usize,
+    pub job: JobClass,
+    pub roll_count: u32,
+    pub best_roll: u8,
+}
+
+impl Default for CharCreator {
+    fn default() -> Self {
+        let race = Race::Human;
+        Self {
+            name_idx: 0,
+            race,
+            alignment: Alignment::Good,
+            base_stats: race.base_stats(),
+            bonus_pool: 10,
+            bonus_total: 10,
+            alloc: [0; 6],
+            stat_cursor: 0,
+            job: JobClass::Fighter,
+            roll_count: 1,
+            best_roll: 10,
+        }
+    }
+}
+
+impl CharCreator {
+    pub fn current_stats(&self) -> [u8; 6] {
+        let mut out = self.base_stats;
+        for i in 0..6 {
+            out[i] = out[i].saturating_add(self.alloc[i]).min(18);
+        }
+        out
+    }
+
+    pub fn name(&self) -> &'static str {
+        CREATOR_NAMES[self.name_idx % CREATOR_NAMES.len()]
+    }
+
+    pub fn unlocked_jobs(&self) -> Vec<JobClass> {
+        let s = self.current_stats();
+        JobClass::ALL
+            .iter()
+            .copied()
+            .filter(|j| j.qualifies(s, self.alignment))
+            .collect()
+    }
+
+    pub fn ensure_valid_job(&mut self) {
+        let ok = self.unlocked_jobs();
+        if !ok.is_empty() && !ok.contains(&self.job) {
+            self.job = ok[0];
+        }
+    }
+
+    pub fn preview_member(&self) -> PartyMember {
+        PartyMember::from_creator(
+            self.name().to_string(),
+            self.race,
+            self.alignment,
+            self.current_stats(),
+            self.job,
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -297,6 +538,8 @@ struct WizSaveData {
     py: usize,
     dir: Dir,
     party: Vec<PartyMember>,
+    #[serde(default)]
+    roster: Vec<PartyMember>,
     exp: u32,
     next_exp: u32,
     gold: u32,
@@ -331,6 +574,9 @@ pub struct Wiz98 {
     pub py: usize,
     pub dir: Dir,
     pub party: Vec<PartyMember>,
+    pub roster: Vec<PartyMember>,
+    pub roster_cursor: usize,
+    pub creator: CharCreator,
     pub exp: u32,
     pub next_exp: u32,
     pub gold: u32,
@@ -372,6 +618,9 @@ impl Wiz98 {
                 PartyMember::new("リア", JobClass::Priest, 48, 34, 7),
                 PartyMember::new("ノア", JobClass::Mage, 40, 40, 6),
             ],
+            roster: Vec::new(),
+            roster_cursor: 0,
+            creator: CharCreator::default(),
             exp: 0,
             next_exp: 45,
             gold: 160,
@@ -410,6 +659,7 @@ impl Wiz98 {
             py: self.py,
             dir: self.dir,
             party: self.party.clone(),
+            roster: self.roster.clone(),
             exp: self.exp,
             next_exp: self.next_exp,
             gold: self.gold,
@@ -458,6 +708,9 @@ impl Wiz98 {
             py: d.py.min(MAP_H - 1),
             dir: d.dir,
             party: d.party,
+            roster: d.roster,
+            roster_cursor: 0,
+            creator: CharCreator::default(),
             exp: d.exp,
             next_exp: d.next_exp.max(40),
             gold: d.gold,
@@ -858,7 +1111,7 @@ impl Wiz98 {
             .party
             .iter()
             .filter(|m| m.hp > 0)
-            .map(|m| m.job.disarm_bonus())
+            .map(|m| m.job.disarm_bonus() + (m.stats[4] as usize) + (m.stats[5] as usize) / 2)
             .max()
             .unwrap_or(8);
         let chance = (42 + best_bonus).min(95);
@@ -1124,7 +1377,8 @@ impl Wiz98 {
         for m in &self.party {
             if m.hp > 0 && !m.paralyzed {
                 let mut swing = m.atk + self.rng.range(0, 5) as i32;
-                if self.rng.range(0, 100) < m.job.crit_chance() {
+                let crit = m.job.crit_chance() + (m.stats[5] as usize).saturating_sub(8);
+                if self.rng.range(0, 100) < crit {
                     swing *= 2;
                     crit_hit = true;
                 }
@@ -1322,6 +1576,145 @@ impl Wiz98 {
         let n = m.name.clone();
         let j = m.job.label();
         self.log(format!("転職！ {n} は「{j}」になった！"));
+    }
+
+    // --- Character Creator (Wizardry-style + Jackpot Roll Tracker) ---
+
+    pub fn open_creator(&mut self) {
+        self.creator = CharCreator::default();
+        self.creator_reroll();
+        self.view = WizView::CreateChar;
+    }
+
+    pub fn creator_reroll(&mut self) {
+        let r = self.rng.range(0, 100);
+        let bonus = if r < 6 {
+            19 + self.rng.range(0, 10) as u8 // Rare Wizardry jackpot 19..=28!
+        } else if r < 28 {
+            11 + self.rng.range(0, 8) as u8 // Strong roll 11..=18
+        } else {
+            5 + self.rng.range(0, 6) as u8 // Standard roll 5..=10
+        };
+        self.creator.alloc = [0; 6];
+        self.creator.bonus_pool = bonus;
+        self.creator.bonus_total = bonus;
+        self.creator.roll_count += 1;
+        if bonus > self.creator.best_roll {
+            self.creator.best_roll = bonus;
+        }
+        self.creator.ensure_valid_job();
+        if bonus >= 19 {
+            self.log(format!("★大当たり！ ボーナスポイント {bonus}pt！！ (Roll #{})", self.creator.roll_count));
+        } else {
+            self.log(format!("ボーナスロール: {bonus}pt (最高記録: {}pt)", self.creator.best_roll));
+        }
+    }
+
+    pub fn creator_cycle_race(&mut self, forward: bool) {
+        self.creator.race = if forward {
+            self.creator.race.next()
+        } else {
+            self.creator.race.prev()
+        };
+        self.creator.base_stats = self.creator.race.base_stats();
+        // Refund any points exceeding 18
+        let mut refunded = 0u8;
+        for i in 0..6 {
+            let max_add = 18u8.saturating_sub(self.creator.base_stats[i]);
+            if self.creator.alloc[i] > max_add {
+                refunded += self.creator.alloc[i] - max_add;
+                self.creator.alloc[i] = max_add;
+            }
+        }
+        self.creator.bonus_pool += refunded;
+        self.creator.ensure_valid_job();
+    }
+
+    pub fn creator_cycle_align(&mut self) {
+        self.creator.alignment = self.creator.alignment.next();
+        self.creator.ensure_valid_job();
+    }
+
+    pub fn creator_cycle_name(&mut self, delta: i32) {
+        let len = CREATOR_NAMES.len() as i32;
+        let next = (self.creator.name_idx as i32 + delta).rem_euclid(len) as usize;
+        self.creator.name_idx = next;
+    }
+
+    pub fn creator_move_stat(&mut self, delta: i32) {
+        let next = (self.creator.stat_cursor as i32 + delta).rem_euclid(6) as usize;
+        self.creator.stat_cursor = next;
+    }
+
+    pub fn creator_adjust_stat(&mut self, idx: usize, delta: i32) {
+        if idx >= 6 { return; }
+        self.creator.stat_cursor = idx;
+        if delta > 0 {
+            let cur = self.creator.base_stats[idx] + self.creator.alloc[idx];
+            if self.creator.bonus_pool > 0 && cur < 18 {
+                self.creator.alloc[idx] += 1;
+                self.creator.bonus_pool -= 1;
+            }
+        } else if delta < 0 && self.creator.alloc[idx] > 0 {
+            self.creator.alloc[idx] -= 1;
+            self.creator.bonus_pool += 1;
+        }
+        self.creator.ensure_valid_job();
+    }
+
+    pub fn creator_cycle_job(&mut self) {
+        let ok = self.creator.unlocked_jobs();
+        if ok.is_empty() { return; }
+        let pos = ok.iter().position(|&j| j == self.creator.job).unwrap_or(0);
+        self.creator.job = ok[(pos + 1) % ok.len()];
+    }
+
+    pub fn creator_finish(&mut self) {
+        if self.roster.len() >= 12 {
+            self.log("ギルド名簿が満杯です (最大12人)。不要なキャラを削除してください。");
+            return;
+        }
+        self.creator.ensure_valid_job();
+        let member = self.creator.preview_member();
+        let label = format!("{} ({}・{}・{})", member.name, member.race.label(), member.alignment.label(), member.job.label());
+        self.roster.push(member);
+        self.roster_cursor = self.roster.len().saturating_sub(1);
+        self.view = WizView::Roster;
+        self.log(format!("冒険者登録完了！ {label} を名簿に加えた！ [1-4]でパーティ編入"));
+    }
+
+    // --- Guild Roster Management ---
+
+    pub fn open_roster(&mut self) {
+        if !self.roster.is_empty() {
+            self.roster_cursor = self.roster_cursor.min(self.roster.len() - 1);
+        } else {
+            self.roster_cursor = 0;
+        }
+        self.view = WizView::Roster;
+    }
+
+    pub fn roster_move(&mut self, delta: i32) {
+        if self.roster.is_empty() { return; }
+        let len = self.roster.len() as i32;
+        self.roster_cursor = (self.roster_cursor as i32 + delta).rem_euclid(len) as usize;
+    }
+
+    pub fn roster_swap_into_slot(&mut self, slot: usize) {
+        if slot >= self.party.len() || self.roster_cursor >= self.roster.len() { return; }
+        let incoming = self.roster[self.roster_cursor].clone();
+        let outgoing = std::mem::replace(&mut self.party[slot], incoming.clone());
+        self.roster[self.roster_cursor] = outgoing.clone();
+        self.log(format!("編成変更！ 枠{} に {} を編入 ({} は控えへ)", slot + 1, incoming.name, outgoing.name));
+    }
+
+    pub fn roster_delete(&mut self) {
+        if self.roster_cursor >= self.roster.len() { return; }
+        let removed = self.roster.remove(self.roster_cursor);
+        if self.roster_cursor >= self.roster.len() && self.roster_cursor > 0 {
+            self.roster_cursor -= 1;
+        }
+        self.log(format!("名簿から {} を除名した。", removed.name));
     }
 
     pub fn unidentified_count(&self) -> usize {
@@ -1557,6 +1950,17 @@ impl Wiz98 {
         ctx.set_fill_style_str("#08081c");
         ctx.fill_rect(11.0, 11.0, 618.0, 262.0);
 
+        if self.view == WizView::CreateChar {
+            self.draw_creator_ui(ctx);
+            self.draw_party_and_log(ctx);
+            return;
+        }
+        if self.view == WizView::Roster {
+            self.draw_roster_ui(ctx);
+            self.draw_party_and_log(ctx);
+            return;
+        }
+
         let lore_cnt = self.lore_seen.iter().filter(|&&b| b).count();
         let (title, lines): (&str, Vec<String>) = match self.view {
             WizView::Town => (
@@ -1565,22 +1969,22 @@ impl Wiz98 {
                     format!("所持金: {}G  秘薬: {}  未鑑定: {}  伝承: {}/10  最深: B{}F", self.gold, self.potions, self.unidentified_count(), lore_cnt, self.best_floor),
                     "".into(),
                     "[1] 迷宮へ出発 (MAZE)         — B1F〜B10F 3D探索・罠・ギミック".into(),
-                    "[2] 訓練場 (TRAINING)         — 鍛錬(1-4) & 転職(Q/W/E/R 7職業)".into(),
-                    "[3] ボルタック商店 (BOLTAC'S) — 武具・秘薬・鑑定・売却".into(),
+                    "[2] 訓練場 (TRAINING)         — キャラ作成 / 名簿 / 鍛錬 / 転職".into(),
+                    "[3] ボルタック商店 (BOLTAC'S) — 武具・秘薬・巻物・鑑定・売却".into(),
                     "[4] カント寺院 (TEMPLE)       — 蘇生・解毒/麻痺治療".into(),
                     "[5] 冒険者の宿 (INN)          — 20Gで全回復＆セーブ".into(),
                 ],
             ),
             WizView::Training => (
-                "ギルガメッシュの訓練場 — TRAINING / CLASS CHANGE",
+                "ギルガメッシュの訓練場 — TRAINING / CREATOR / ROSTER",
                 vec![
-                    format!("所持金: {}G  ([1-4]鍛錬80G  [Q/W/E/R]転職7職業)", self.gold),
-                    "".into(),
-                    format!("[1]鍛錬 / [Q]転職  {} ({}) LV{} HP:{}/{} ATK:{}", self.party[0].name, self.party[0].job.label(), self.party[0].lv, self.party[0].hp, self.party[0].max_hp, self.party[0].atk),
-                    format!("[2]鍛錬 / [W]転職  {} ({}) LV{} HP:{}/{} ATK:{}", self.party[1].name, self.party[1].job.label(), self.party[1].lv, self.party[1].hp, self.party[1].max_hp, self.party[1].atk),
-                    format!("[3]鍛錬 / [E]転職  {} ({}) LV{} HP:{}/{} MP:{}", self.party[2].name, self.party[2].job.label(), self.party[2].lv, self.party[2].hp, self.party[2].max_hp, self.party[2].max_mp),
-                    format!("[4]鍛錬 / [R]転職  {} ({}) LV{} HP:{}/{} MP:{}", self.party[3].name, self.party[3].job.label(), self.party[3].lv, self.party[3].hp, self.party[3].max_hp, self.party[3].max_mp),
-                    "盗賊/忍者:罠解除UP  侍/忍者:会心UP  [ESC/0]戻る".into(),
+                    format!("所持金: {}G  ギルド名簿: {}/12人  ([N]新規作成  [M]名簿・編成入替)", self.gold, self.roster.len()),
+                    "[N] 新規キャラ作成 (5種族 / 3性格 / ボーナス抽選 / 7職業条件)".into(),
+                    format!("[M] ギルド名簿・編成入替 (控え {}人 → 枠1〜4と入替)", self.roster.len()),
+                    format!("[1]鍛錬 / [Q]転職  {} ({}・{}・{}) LV{} HP:{}/{} ATK:{}", self.party[0].name, self.party[0].race.label(), self.party[0].alignment.label(), self.party[0].job.label(), self.party[0].lv, self.party[0].hp, self.party[0].max_hp, self.party[0].atk),
+                    format!("[2]鍛錬 / [W]転職  {} ({}・{}・{}) LV{} HP:{}/{} ATK:{}", self.party[1].name, self.party[1].race.label(), self.party[1].alignment.label(), self.party[1].job.label(), self.party[1].lv, self.party[1].hp, self.party[1].max_hp, self.party[1].atk),
+                    format!("[3]鍛錬 / [E]転職  {} ({}・{}・{}) LV{} HP:{}/{} MP:{}", self.party[2].name, self.party[2].race.label(), self.party[2].alignment.label(), self.party[2].job.label(), self.party[2].lv, self.party[2].hp, self.party[2].max_hp, self.party[2].max_mp),
+                    format!("[4]鍛錬 / [R]転職  {} ({}・{}・{}) LV{} HP:{}/{} MP:{}", self.party[3].name, self.party[3].race.label(), self.party[3].alignment.label(), self.party[3].job.label(), self.party[3].lv, self.party[3].hp, self.party[3].max_hp, self.party[3].max_mp),
                 ],
             ),
             WizView::Boltac => (
@@ -1619,7 +2023,7 @@ impl Wiz98 {
                     "[ESC / 0] 城下町へ戻る".into(),
                 ],
             ),
-            WizView::Maze => unreachable!(),
+            WizView::Maze | WizView::CreateChar | WizView::Roster => unreachable!(),
         };
 
         ctx.set_font("bold 15px monospace");
@@ -1638,6 +2042,208 @@ impl Wiz98 {
             let _ = ctx.fill_text(line, 32.0, 86.0 + i as f64 * 24.0);
         }
         self.draw_party_and_log(ctx);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn draw_creator_ui(&self, ctx: &web_sys::CanvasRenderingContext2d) {
+        let c = &self.creator;
+        let cur = c.current_stats();
+        let preview = c.preview_member();
+        let unlocked = c.unlocked_jobs();
+
+        // Title bar
+        ctx.set_font("bold 14px monospace");
+        ctx.set_fill_style_str("#ffff54");
+        let _ = ctx.fill_text("冒険者ギルド — 新規キャラクター作成", 24.0, 32.0);
+        ctx.set_font("bold 12px monospace");
+        ctx.set_fill_style_str(if c.bonus_total >= 19 { "#ffdc3c" } else { "#54ffff" });
+        let jackpot = if c.bonus_total >= 19 { " ★JACKPOT! " } else { "" };
+        let _ = ctx.fill_text(
+            &format!("ROLL #{} / BEST:{}pt{}", c.roll_count, c.best_roll, jackpot),
+            365.0,
+            32.0,
+        );
+
+        ctx.set_stroke_style_str("#2a3b8c");
+        ctx.begin_path();
+        ctx.move_to(22.0, 42.0);
+        ctx.line_to(618.0, 42.0);
+        ctx.stroke();
+
+        // Left column: Identity + Bonus + 6 Stats with bars
+        ctx.set_font("bold 12px monospace");
+        ctx.set_fill_style_str("#ffffff");
+        let _ = ctx.fill_text(&format!("名前 [N/P]: {}", c.name()), 24.0, 62.0);
+        ctx.set_fill_style_str("#54ffff");
+        let _ = ctx.fill_text(&format!("種族 [G]: {}", c.race.label()), 24.0, 80.0);
+        let align_col = match c.alignment {
+            Alignment::Good => "#54ff54",
+            Alignment::Neutral => "#ffff54",
+            Alignment::Evil => "#ff6b6b",
+        };
+        ctx.set_fill_style_str(align_col);
+        let _ = ctx.fill_text(&format!("性格 [L]: {}", c.alignment.label()), 180.0, 80.0);
+
+        // Bonus Pool Banner
+        ctx.set_fill_style_str(if c.bonus_total >= 19 {
+            "rgba(255,216,77,0.22)"
+        } else {
+            "rgba(84,255,255,0.12)"
+        });
+        ctx.fill_rect(22.0, 90.0, 290.0, 22.0);
+        ctx.set_stroke_style_str(if c.bonus_total >= 19 { "#ffd84d" } else { "#4f6dff" });
+        ctx.stroke_rect(22.0, 90.0, 290.0, 22.0);
+        ctx.set_fill_style_str(if c.bonus_pool > 0 { "#ffd84d" } else { "#54ff54" });
+        let _ = ctx.fill_text(
+            &format!("ボーナス残: {:2} / {:2} pt   [R]振り直し", c.bonus_pool, c.bonus_total),
+            30.0,
+            105.0,
+        );
+
+        // 6 Stats
+        for i in 0..6 {
+            let y = 132.0 + i as f64 * 20.0;
+            let sel = i == c.stat_cursor;
+            if sel {
+                ctx.set_fill_style_str("rgba(84,255,255,0.16)");
+                ctx.fill_rect(22.0, y - 13.0, 290.0, 17.0);
+            }
+            ctx.set_font("bold 11px monospace");
+            ctx.set_fill_style_str(if sel { "#ffff54" } else { "#e0e0f0" });
+            let mark = if sel { ">" } else { " " };
+            let _ = ctx.fill_text(&format!("{mark}[{}] {} {:2}", i + 1, STAT_NAMES[i], cur[i]), 26.0, y);
+
+            // Stat bar (max 18)
+            let bx = 160.0;
+            let bw = 112.0;
+            ctx.set_fill_style_str("#1a1f36");
+            ctx.fill_rect(bx, y - 9.0, bw, 8.0);
+            let base_w = (c.base_stats[i] as f64 / 18.0) * bw;
+            let add_w = (c.alloc[i] as f64 / 18.0) * bw;
+            ctx.set_fill_style_str("#4f6dff");
+            ctx.fill_rect(bx, y - 9.0, base_w, 8.0);
+            if add_w > 0.0 {
+                ctx.set_fill_style_str("#54ff54");
+                ctx.fill_rect(bx + base_w, y - 9.0, add_w, 8.0);
+            }
+            if c.alloc[i] > 0 {
+                ctx.set_fill_style_str("#54ff54");
+                let _ = ctx.fill_text(&format!("+{}", c.alloc[i]), bx + bw + 6.0, y);
+            }
+        }
+
+        // Right column: Live 7-Job Qualification Matrix
+        ctx.set_stroke_style_str("#2a3b8c");
+        ctx.begin_path();
+        ctx.move_to(326.0, 48.0);
+        ctx.line_to(326.0, 244.0);
+        ctx.stroke();
+
+        ctx.set_font("bold 12px monospace");
+        ctx.set_fill_style_str("#ffff54");
+        let _ = ctx.fill_text("転職可能職業 [Tab/Qで選択]", 340.0, 62.0);
+        for (i, &job) in JobClass::ALL.iter().enumerate() {
+            let y = 84.0 + i as f64 * 18.0;
+            let ok = unlocked.contains(&job);
+            let picked = c.job == job && ok;
+            if picked {
+                ctx.set_fill_style_str("rgba(84,255,84,0.18)");
+                ctx.fill_rect(336.0, y - 12.0, 282.0, 16.0);
+            }
+            ctx.set_font("bold 11px monospace");
+            ctx.set_fill_style_str(if picked { "#ffff54" } else if ok { "#54ff54" } else { "#6e6e88" });
+            let tag = if picked { "▶" } else if ok { "●" } else { "・" };
+            let _ = ctx.fill_text(&format!("{tag} {:<4}", job.label()), 342.0, y);
+            ctx.set_font("10px monospace");
+            ctx.set_fill_style_str(if ok { "#aaffaa" } else { "#5f5f78" });
+            let _ = ctx.fill_text(job.req_hint(), 406.0, y);
+        }
+
+        // Live Stat Preview box
+        ctx.set_fill_style_str("#0f142c");
+        ctx.fill_rect(336.0, 212.0, 282.0, 32.0);
+        ctx.set_stroke_style_str("#4f6dff");
+        ctx.stroke_rect(336.0, 212.0, 282.0, 32.0);
+        ctx.set_font("bold 11px monospace");
+        ctx.set_fill_style_str("#ffffff");
+        let disarm = (42 + preview.job.disarm_bonus() + preview.stats[4] as usize + preview.stats[5] as usize / 2).min(95);
+        let crit = preview.job.crit_chance() + (preview.stats[5] as usize).saturating_sub(8);
+        let _ = ctx.fill_text(
+            &format!("{}  HP:{} MP:{} ATK:{} 罠:{}% 会心:{}%", preview.job.label(), preview.max_hp, preview.max_mp, preview.atk, disarm, crit),
+            344.0,
+            232.0,
+        );
+
+        // Key legend footer
+        ctx.set_font("11px monospace");
+        ctx.set_fill_style_str("#54ffff");
+        let _ = ctx.fill_text(
+            "↑↓:能力 ←→/1-6:振分 R:振直 G:種族 L:性格 N/P:名前 Tab/Q:職業 [Enter/C]登録 [ESC]戻る",
+            22.0,
+            262.0,
+        );
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn draw_roster_ui(&self, ctx: &web_sys::CanvasRenderingContext2d) {
+        ctx.set_font("bold 14px monospace");
+        ctx.set_fill_style_str("#ffff54");
+        let _ = ctx.fill_text(
+            &format!("ギルド名簿・パーティ編成 ({}/12人)", self.roster.len()),
+            24.0,
+            32.0,
+        );
+        ctx.set_stroke_style_str("#2a3b8c");
+        ctx.begin_path();
+        ctx.move_to(22.0, 42.0);
+        ctx.line_to(618.0, 42.0);
+        ctx.stroke();
+
+        if self.roster.is_empty() {
+            ctx.set_font("13px monospace");
+            ctx.set_fill_style_str("#b0b0c8");
+            let _ = ctx.fill_text("控えの冒険者はまだいません。", 36.0, 108.0);
+            ctx.set_fill_style_str("#54ff54");
+            let _ = ctx.fill_text("[N] キーで新しいキャラクターを作成できます！", 36.0, 138.0);
+        } else {
+            let start = self.roster_cursor.saturating_sub(7);
+            for (idx, m) in self.roster.iter().enumerate().skip(start).take(9) {
+                let row = idx - start;
+                let y = 66.0 + row as f64 * 20.0;
+                let sel = idx == self.roster_cursor;
+                if sel {
+                    ctx.set_fill_style_str("rgba(84,255,255,0.18)");
+                    ctx.fill_rect(22.0, y - 14.0, 596.0, 18.0);
+                }
+                ctx.set_font("bold 11px monospace");
+                ctx.set_fill_style_str(if sel { "#ffff54" } else { "#54ff54" });
+                let mark = if sel { ">" } else { " " };
+                let _ = ctx.fill_text(
+                    &format!(
+                        "{mark} {:<6} ({}/{}/{}) LV{} HP:{} MP:{} ATK:{} S{} I{} P{} V{} A{} L{}",
+                        m.name,
+                        m.race.label(),
+                        m.alignment.label(),
+                        m.job.label(),
+                        m.lv,
+                        m.max_hp,
+                        m.max_mp,
+                        m.atk,
+                        m.stats[0], m.stats[1], m.stats[2], m.stats[3], m.stats[4], m.stats[5]
+                    ),
+                    26.0,
+                    y,
+                );
+            }
+        }
+
+        ctx.set_font("11px monospace");
+        ctx.set_fill_style_str("#54ffff");
+        let _ = ctx.fill_text(
+            "↑↓/WS:選択  [1-4]:パーティ枠1〜4と入替  [N]:新規作成  [X]:除名  [ESC]:訓練場へ戻る",
+            22.0,
+            262.0,
+        );
     }
 
     #[cfg(target_arch = "wasm32")]

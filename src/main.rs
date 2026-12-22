@@ -3479,6 +3479,8 @@ mod app {
                         },
                         WizView::Training => match key.as_str() {
                             "Escape" | "0" => { ev.prevent_default(); st.wiz_98.view = WizView::Town; }
+                            "n" | "N" => { ev.prevent_default(); st.wiz_98.open_creator(); }
+                            "m" | "M" => { ev.prevent_default(); st.wiz_98.open_roster(); }
                             "1" => { ev.prevent_default(); st.wiz_98.train_member(0); }
                             "2" => { ev.prevent_default(); st.wiz_98.train_member(1); }
                             "3" => { ev.prevent_default(); st.wiz_98.train_member(2); }
@@ -3487,6 +3489,47 @@ mod app {
                             "w" | "W" => { ev.prevent_default(); st.wiz_98.change_class(1); }
                             "e" | "E" => { ev.prevent_default(); st.wiz_98.change_class(2); }
                             "r" | "R" => { ev.prevent_default(); st.wiz_98.change_class(3); }
+                            _ => return,
+                        },
+                        WizView::CreateChar => match key.as_str() {
+                            "Escape" | "0" => { ev.prevent_default(); st.wiz_98.view = WizView::Training; }
+                            "ArrowUp" | "w" | "W" | "k" | "K" => { ev.prevent_default(); st.wiz_98.creator_move_stat(-1); }
+                            "ArrowDown" | "s" | "S" | "j" | "J" => { ev.prevent_default(); st.wiz_98.creator_move_stat(1); }
+                            "ArrowLeft" | "a" | "A" | "-" => {
+                                ev.prevent_default();
+                                let idx = st.wiz_98.creator.stat_cursor;
+                                st.wiz_98.creator_adjust_stat(idx, -1);
+                            }
+                            "ArrowRight" | "d" | "D" | "+" | "=" => {
+                                ev.prevent_default();
+                                let idx = st.wiz_98.creator.stat_cursor;
+                                st.wiz_98.creator_adjust_stat(idx, 1);
+                            }
+                            "1" | "2" | "3" | "4" | "5" | "6" => {
+                                ev.prevent_default();
+                                if let Ok(n) = key.parse::<usize>() {
+                                    st.wiz_98.creator_adjust_stat(n - 1, 1);
+                                }
+                            }
+                            "r" | "R" => { ev.prevent_default(); st.wiz_98.creator_reroll(); }
+                            "g" | "G" => { ev.prevent_default(); st.wiz_98.creator_cycle_race(true); }
+                            "l" | "L" => { ev.prevent_default(); st.wiz_98.creator_cycle_align(); }
+                            "n" | "N" => { ev.prevent_default(); st.wiz_98.creator_cycle_name(1); }
+                            "p" | "P" => { ev.prevent_default(); st.wiz_98.creator_cycle_name(-1); }
+                            "Tab" | "q" | "Q" | "e" | "E" => { ev.prevent_default(); st.wiz_98.creator_cycle_job(); }
+                            "Enter" | "c" | "C" => { ev.prevent_default(); st.wiz_98.creator_finish(); }
+                            _ => return,
+                        },
+                        WizView::Roster => match key.as_str() {
+                            "Escape" | "0" => { ev.prevent_default(); st.wiz_98.view = WizView::Training; }
+                            "ArrowUp" | "w" | "W" | "k" | "K" => { ev.prevent_default(); st.wiz_98.roster_move(-1); }
+                            "ArrowDown" | "s" | "S" | "j" | "J" => { ev.prevent_default(); st.wiz_98.roster_move(1); }
+                            "1" => { ev.prevent_default(); st.wiz_98.roster_swap_into_slot(0); }
+                            "2" => { ev.prevent_default(); st.wiz_98.roster_swap_into_slot(1); }
+                            "3" => { ev.prevent_default(); st.wiz_98.roster_swap_into_slot(2); }
+                            "4" => { ev.prevent_default(); st.wiz_98.roster_swap_into_slot(3); }
+                            "n" | "N" => { ev.prevent_default(); st.wiz_98.open_creator(); }
+                            "x" | "X" | "Delete" | "Backspace" => { ev.prevent_default(); st.wiz_98.roster_delete(); }
                             _ => return,
                         },
                         WizView::Boltac => match key.as_str() {
