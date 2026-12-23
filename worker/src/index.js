@@ -397,9 +397,10 @@ async function handleTasksApi(request, db, pathname, cors) {
       status === "done" ? String(body.completed_at || nowIso) : null;
     const updated_at = nowIso;
 
-    await db
-      .prepare(
-        `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, repeat_days, memo, sort_order, created_at, completed_at, updated_at)
+    const insertSql = body.onlyIfAbsent
+      ? `INSERT OR IGNORE INTO tasks (id, title, status, target_date, priority, weight, tags, repeat_days, memo, sort_order, created_at, completed_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`
+      : `INSERT INTO tasks (id, title, status, target_date, priority, weight, tags, repeat_days, memo, sort_order, created_at, completed_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(id) DO UPDATE SET
            title = excluded.title,
@@ -412,8 +413,10 @@ async function handleTasksApi(request, db, pathname, cors) {
            memo = excluded.memo,
            sort_order = excluded.sort_order,
            completed_at = excluded.completed_at,
-           updated_at = excluded.updated_at`
-      )
+           updated_at = excluded.updated_at`;
+
+    await db
+      .prepare(insertSql)
       .bind(
         id,
         title,

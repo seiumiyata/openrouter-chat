@@ -1,4 +1,4 @@
-const CACHE_NAME = 'task98-pwa-v9';
+const CACHE_NAME = 'task98-pwa-v10';
 const ASSETS = [
   './',
   './index.html',

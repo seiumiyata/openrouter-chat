@@ -207,14 +207,23 @@
     }
   }
 
-  async function pushUpsert(task) {
+  async function pushUpsert(task, opts = {}) {
     if (state.offlineMode || !state.token) return;
     setSyncBadge('syncing', '保存中…');
     try {
-      await apiFetch('/api/tasks', {
+      const payload = opts.onlyIfAbsent ? { ...task, onlyIfAbsent: true } : task;
+      const data = await apiFetch('/api/tasks', {
         method: 'POST',
-        body: JSON.stringify(task),
+        body: JSON.stringify(payload),
       });
+      if (opts.onlyIfAbsent && data && data.task) {
+        const idx = state.tasks.findIndex((x) => x.id === data.task.id);
+        if (idx >= 0) {
+          state.tasks[idx] = data.task;
+          saveCache();
+          render();
+        }
+      }
       setSyncBadge('ok', 'D1同期済');
     } catch {
       setSyncBadge('err', '未同期');
@@ -1058,18 +1067,20 @@
     for (const tpl of templates) {
       if (seen.has(tpl.title)) continue;
       seen.add(tpl.title);
-      // Skip only if today's instance already exists (todo for today, or already completed today).
+      const instanceId = `rec-${tpl.id}-${today}`;
+      // Skip if today's instance already exists (by deterministic id, target_date, or completed today).
       const existsToday = state.tasks.some(
         (x) =>
-          x.title === tpl.title &&
-          (x.target_date === today ||
-            (x.status === 'done' && isoToLocalDate(x.completed_at) === today))
+          x.id === instanceId ||
+          (x.title === tpl.title &&
+            (x.target_date === today ||
+              (x.status === 'done' && isoToLocalDate(x.completed_at) === today)))
       );
       if (existsToday) continue;
 
       const now = new Date().toISOString();
       const instance = {
-        id: uuid(),
+        id: instanceId,
         title: tpl.title,
         status: 'todo',
         target_date: today,
@@ -1084,7 +1095,7 @@
         updated_at: now,
       };
       state.tasks.unshift(instance);
-      pushUpsert(instance);
+      pushUpsert(instance, { onlyIfAbsent: true });
       spawned++;
     }
     return spawned;
@@ -1966,13 +1977,14 @@
     state.aiSuggestEnabled = localStorage.getItem(LS_AI_SUGGEST_KEY) === '1';
     $('toggle-ai-suggest').checked = state.aiSuggestEnabled;
     loadCache();
-    ensureRecurringToday();
     bindEvents();
     render();
 
     if (state.token) {
       await syncFromCloud(false);
     } else {
+      ensureRecurringToday();
+      render();
       openLoginOverlay();
     }
   }
