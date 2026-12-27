@@ -1,131 +1,60 @@
-//! Ver.4 EXILE-98: Path of Exile 2–inspired Dark Fantasy Hack-and-Slash ARPG (Rust + WASM).
-//! Runs smoothly at 60fps on the 640x400 Canvas using static Flux.1 Schnell dark-fantasy sprites.
-//!
-//! Core ARPG systems:
-//! - Heavy Cleave (`Z`/`Space`), Dodge Roll w/ i-frames (`X`/`Shift`),
-//!   Fireball Nova (`C`), Frost Wave (`V`)
-//! - Life & Mana Flasks (`1`/`2`) with kill-refilled charges
-//! - Randomized loot drops w/ POE2-style rarity beams (Normal / Magic / Rare / Unique) & auto-compare (`E` to equip)
-//! - Level-up 3-choice Skill/Support upgrades (Multishot, Crit, Leech, Pierce, Ignite, Haste, etc.)
-//! - Telegraphed Boss Slams (red expanding ring — dodge roll out!) every 3 waves
-//! - Hitstop, screen shake, floating damage/CRIT numbers, dynamic brazier lighting, ash/ember particles
+//! Ver.4 EXILE-98 v2 — Path of Exile 2–inspired Hack-and-Slash ARPG (Rust + WASM).
+//! Full exploration maps, town camp, waypoint, stash, salvage, crafting orbs,
+//! 4 active skill gems x 3 linked support gems, 36-node passive tree, 3 classes,
+//! stagger/heavy-stun combat, flasks, energy shield, Atlas endgame, and save persistence.
 
-const W: f64 = 640.0;
-const H: f64 = 400.0;
-const ARENA_X: f64 = 20.0;
-const ARENA_Y: f64 = 44.0;
-const ARENA_W: f64 = 600.0;
-const ARENA_H: f64 = 304.0;
+use crate::exile_data::{
+    apply_orb, calc_skill_stats, can_allocate_node, randf, roll_item, salvage_reward, xorshift32,
+    AffixStat, CharClass, LootItem, OrbKind, OrbWallet, RareMod, SkillGem, SkillSlot, Slot,
+    SupportGem, ZoneKind, PASSIVE_NODES,
+};
+use crate::exile_world::{
+    generate_zone, slot_index, EnemyArchetype, EnemyTier, ExileSave, FacilityKind, ZoneMap,
+};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Rarity {
-    Normal,
-    Magic,
-    Rare,
-    Unique,
-}
-
-impl Rarity {
-    pub fn color(self) -> &'static str {
-        match self {
-            Rarity::Normal => "#dcdcdc",
-            Rarity::Magic => "#6699ff",
-            Rarity::Rare => "#ffff66",
-            Rarity::Unique => "#ff8c2e",
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Rarity::Normal => "NORMAL",
-            Rarity::Magic => "MAGIC",
-            Rarity::Rare => "RARE",
-            Rarity::Unique => "UNIQUE",
-        }
-    }
-}
+pub const VIEW_W: f64 = 640.0;
+pub const VIEW_H: f64 = 400.0;
+pub const INVENTORY_CAP: usize = 16;
+pub const STASH_CAP: usize = 24;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Slot {
-    Weapon,
-    Armor,
-    Ring,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct LootItem {
-    pub name: &'static str,
-    pub slot: Slot,
-    pub rarity: Rarity,
-    pub atk: f64,
-    pub max_hp: f64,
-    pub crit_bonus: f64,
-    pub leech_bonus: f64,
-}
-
-impl LootItem {
-    pub fn power(&self) -> f64 {
-        self.atk * 2.5 + self.max_hp * 0.4 + self.crit_bonus * 60.0 + self.leech_bonus * 12.0
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct GroundLoot {
-    pub x: f64,
-    pub y: f64,
-    pub item: LootItem,
-    pub life: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SupportPerk {
-    Multishot,  // +1 fireball / frost shard
-    LethalCrit, // +12% crit chance, +0.4x crit mult
-    LifeLeech,  // +2 HP on hit
-    SpellNova,  // +25% AoE & skill dmg
-    Haste,      // +12% move & attack speed
-    IronSkin,   // +35 max HP & full heal
-    Ignite,     // Hits burn enemies
-    Frostbite,  // Hits chill enemies
-}
-
-impl SupportPerk {
-    pub fn label(self) -> (&'static str, &'static str) {
-        match self {
-            SupportPerk::Multishot => ("MULTI-PROJ", "魔法の弾数 +1"),
-            SupportPerk::LethalCrit => ("CRITICAL+", "会心率 +12% / 倍率UP"),
-            SupportPerk::LifeLeech => ("LIFE LEECH", "攻撃命中時 HP+2 吸収"),
-            SupportPerk::SpellNova => ("NOVA AMP", "スキル範囲 & 威力 +25%"),
-            SupportPerk::Haste => ("HASTE GEM", "移動/攻撃速度 +12%"),
-            SupportPerk::IronSkin => ("IRON SKIN", "最大HP +35 & 全回復"),
-            SupportPerk::Ignite => ("IGNITE", "攻撃に炎上継続ダメージ"),
-            SupportPerk::Frostbite => ("FROSTBITE", "攻撃に冷却スロウ付与"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EEnemyKind {
-    Blight,
-    Knight,
-    Cultist,
-    Boss,
+pub enum OverlayMode {
+    None,
+    ClassSelect,
+    Inventory,
+    Skills,
+    Passives,
+    Waypoint,
+    Stash,
+    Salvage,
+    AtlasDevice,
+    Minimap,
 }
 
 #[derive(Debug, Clone)]
 pub struct EEnemy {
     pub x: f64,
     pub y: f64,
+    pub home_x: f64,
+    pub home_y: f64,
     pub hp: f64,
     pub max_hp: f64,
+    pub stagger: f64,
+    pub max_stagger: f64,
+    pub stunned_t: f64,
     pub speed: f64,
     pub atk: f64,
     pub radius: f64,
-    pub kind: EEnemyKind,
+    pub tier: EnemyTier,
+    pub archetype: EnemyArchetype,
+    pub rare_mod: Option<RareMod>,
+    pub aggro: bool,
     pub attack_cd: f64,
     pub hit_flash: f64,
     pub burn_t: f64,
     pub chill_t: f64,
     pub facing_left: bool,
+    pub phase2: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -135,10 +64,18 @@ pub struct EProj {
     pub vx: f64,
     pub vy: f64,
     pub dmg: f64,
+    pub stagger: f64,
     pub life: f64,
     pub friendly: bool,
-    pub is_frost: bool,
+    pub color: &'static str,
+    pub radius: f64,
     pub pierce: u32,
+    pub hit_ids: Vec<usize>,
+    pub ignite: bool,
+    pub freeze: bool,
+    pub leech: f64,
+    pub crit_bonus: f64,
+    pub crit_mult_bonus: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -149,6 +86,41 @@ pub struct Telegraph {
     pub timer: f64,
     pub max_timer: f64,
     pub dmg: f64,
+    pub friendly: bool,
+    pub color: &'static str,
+    pub stagger: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct SlashFx {
+    pub x: f64,
+    pub y: f64,
+    pub angle: f64,
+    pub radius: f64,
+    pub timer: f64,
+    pub max_timer: f64,
+    pub color: &'static str,
+    pub is_ring: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct BeamFx {
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+    pub timer: f64,
+    pub color: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct GroundLoot {
+    pub x: f64,
+    pub y: f64,
+    pub item: Option<LootItem>,
+    pub orb: Option<OrbKind>,
+    pub gem: Option<SupportGem>,
+    pub skill_gem: Option<SkillGem>,
 }
 
 #[derive(Debug, Clone)]
@@ -184,612 +156,1185 @@ pub struct ExileInput {
 }
 
 #[derive(Debug, Clone)]
+pub struct ComputedStats {
+    pub atk: f64,
+    pub max_hp: f64,
+    pub max_es: f64,
+    pub max_mp: f64,
+    pub speed: f64,
+    pub atk_speed: f64,
+    pub crit_chance: f64,
+    pub crit_mult: f64,
+    pub leech: f64,
+    pub stagger_mult: f64,
+    pub item_rarity: f64,
+    pub fire_res: f64,
+    pub cold_res: f64,
+    pub light_res: f64,
+}
+
+#[derive(Debug, Clone)]
 pub struct Exile98 {
     pub rng: u32,
     pub time: f64,
-    pub wave: u32,
-    pub best_wave: u32,
-    pub score: u32,
-    pub kills: u32,
+    pub save_dirty: bool,
+    // Character
+    pub class: CharClass,
     pub level: u32,
     pub exp: u32,
     pub next_exp: u32,
-    // Player
+    pub passive_points: u32,
+    pub allocated_nodes: Vec<usize>,
+    pub equipped: [Option<LootItem>; 6],
+    pub inventory: Vec<LootItem>,
+    pub stash: Vec<LootItem>,
+    pub orbs: OrbWallet,
+    pub skills: [SkillSlot; 4],
+    pub unlocked_skills: Vec<SkillGem>,
+    pub unlocked_supports: Vec<SupportGem>,
+    pub unlocked_zones: Vec<ZoneKind>,
+    pub cleared_bosses: Vec<ZoneKind>,
+    pub atlas_tier: u32,
+    pub best_atlas_tier: u32,
+    pub kills: u32,
+    pub next_item_id: u32,
+    // Compatibility field kept for main.rs best-score tracking
+    pub best_wave: u32,
+    // World
+    pub map: ZoneMap,
+    pub zone_seed: u32,
+    pub zone_boss_alive: bool,
+    pub atlas_mod_label: String,
+    pub cam_x: f64,
+    pub cam_y: f64,
+    // Player runtime
     pub px: f64,
     pub py: f64,
     pub fx: f64,
     pub fy: f64,
     pub facing_left: bool,
     pub hp: f64,
-    pub max_hp: f64,
+    pub es: f64,
+    pub es_delay: f64,
     pub mp: f64,
-    pub max_mp: f64,
-    pub base_atk: f64,
-    pub speed: f64,
-    pub crit_chance: f64,
-    pub crit_mult: f64,
-    pub leech: f64,
-    pub extra_proj: u32,
-    pub nova_amp: f64,
-    pub has_ignite: bool,
-    pub has_frost: bool,
-    // Equipped gear
-    pub eq_weapon: Option<LootItem>,
-    pub eq_armor: Option<LootItem>,
-    pub eq_ring: Option<LootItem>,
-    // Flasks (POE2 style)
+    // Flasks
     pub life_flask: u32,
     pub life_flask_max: u32,
     pub mana_flask: u32,
     pub mana_flask_max: u32,
-    // Timers
-    pub atk_cd: f64,
-    pub slash_timer: f64,
+    pub speed_flask: u32,
+    pub speed_flask_max: u32,
+    pub haste_buff_t: f64,
+    // Cooldowns
+    pub skill_cds: [f64; 4],
     pub roll_cd: f64,
     pub roll_timer: f64,
     pub invuln: f64,
-    pub fire_cd: f64,
-    pub frost_cd: f64,
     pub hitstop: f64,
     pub shake: f64,
     // Entities
     pub enemies: Vec<EEnemy>,
     pub projs: Vec<EProj>,
     pub telegraphs: Vec<Telegraph>,
+    pub slashes: Vec<SlashFx>,
+    pub beams: Vec<BeamFx>,
     pub loot: Vec<GroundLoot>,
     pub particles: Vec<Particle>,
     pub floats: Vec<FloatNum>,
-    // Modals & status
-    pub perk_choices: Vec<SupportPerk>,
+    // UI state
+    pub overlay: OverlayMode,
+    pub class_cursor: usize,
+    pub inv_cursor: usize,
+    pub orb_cursor: usize,
+    pub stash_cursor: usize,
+    pub skill_cursor: usize,
+    pub link_cursor: usize, // 0 = active, 1..=3 = support slots
+    pub tree_cursor: usize,
+    pub wp_cursor: usize,
+    pub atlas_cursor: usize,
     pub toast: String,
     pub toast_timer: f64,
     pub toast_color: &'static str,
-    pub game_over: bool,
     pub input: ExileInput,
 }
 
 impl Exile98 {
     pub fn new(seed: u32, best_wave: u32) -> Self {
+        let mut g = Self::build_fresh(CharClass::Warrior, seed, best_wave);
+        g.overlay = OverlayMode::ClassSelect;
+        g.show_toast("クラスを選択してください (←→ / Enter)", "#ffdf5c");
+        g
+    }
+
+    pub fn build_fresh(class: CharClass, seed: u32, best_wave: u32) -> Self {
+        let s = if seed == 0 { 0xE711_E980 } else { seed };
+        let starter_skills = class.starter_skills();
+        let skills = [
+            SkillSlot { skill: starter_skills[0], supports: [Some(SupportGem::StaggerUp), None, None] },
+            SkillSlot { skill: starter_skills[1], supports: [Some(SupportGem::IncAoE), None, None] },
+            SkillSlot { skill: starter_skills[2], supports: [None, None, None] },
+            SkillSlot { skill: starter_skills[3], supports: [None, None, None] },
+        ];
+        let mut equipped: [Option<LootItem>; 6] = [None, None, None, None, None, None];
+        equipped[slot_index(Slot::Weapon)] = Some(class.starter_weapon());
+
+        let map = generate_zone(ZoneKind::Camp, s, 1);
+        let px = map.spawn_x;
+        let py = map.spawn_y;
         let mut g = Self {
-            rng: if seed == 0 { 0xE711_E980 } else { seed },
+            rng: s,
             time: 0.0,
-            wave: 1,
-            best_wave: best_wave.max(1),
-            score: 0,
-            kills: 0,
+            save_dirty: false,
+            class,
             level: 1,
             exp: 0,
-            next_exp: 40,
-            px: ARENA_X + ARENA_W * 0.5,
-            py: ARENA_Y + ARENA_H * 0.5,
+            next_exp: 50,
+            passive_points: 1,
+            allocated_nodes: vec![0, class.start_node()],
+            equipped,
+            inventory: Vec::new(),
+            stash: Vec::new(),
+            orbs: OrbWallet::starter(),
+            skills,
+            unlocked_skills: vec![starter_skills[0], starter_skills[1], starter_skills[2], starter_skills[3]],
+            unlocked_supports: vec![
+                SupportGem::StaggerUp,
+                SupportGem::IncAoE,
+                SupportGem::MultiProj,
+                SupportGem::Leech,
+            ],
+            unlocked_zones: vec![ZoneKind::Camp, ZoneKind::Ruins],
+            cleared_bosses: Vec::new(),
+            atlas_tier: 1,
+            best_atlas_tier: best_wave.max(1),
+            kills: 0,
+            next_item_id: 10,
+            best_wave: best_wave.max(1),
+            map,
+            zone_seed: s,
+            zone_boss_alive: false,
+            atlas_mod_label: "通常".to_string(),
+            cam_x: 0.0,
+            cam_y: 0.0,
+            px,
+            py,
             fx: 1.0,
             fy: 0.0,
             facing_left: false,
-            hp: 140.0,
-            max_hp: 140.0,
-            mp: 80.0,
-            max_mp: 80.0,
-            base_atk: 20.0,
-            speed: 145.0,
-            crit_chance: 0.14,
-            crit_mult: 1.75,
-            leech: 0.0,
-            extra_proj: 0,
-            nova_amp: 1.0,
-            has_ignite: false,
-            has_frost: false,
-            eq_weapon: None,
-            eq_armor: None,
-            eq_ring: None,
+            hp: 100.0,
+            es: 0.0,
+            es_delay: 0.0,
+            mp: 70.0,
             life_flask: 3,
             life_flask_max: 3,
             mana_flask: 3,
             mana_flask_max: 3,
-            atk_cd: 0.0,
-            slash_timer: 0.0,
+            speed_flask: 2,
+            speed_flask_max: 2,
+            haste_buff_t: 0.0,
+            skill_cds: [0.0; 4],
             roll_cd: 0.0,
             roll_timer: 0.0,
             invuln: 0.0,
-            fire_cd: 0.0,
-            frost_cd: 0.0,
             hitstop: 0.0,
             shake: 0.0,
             enemies: Vec::new(),
             projs: Vec::new(),
             telegraphs: Vec::new(),
+            slashes: Vec::new(),
+            beams: Vec::new(),
             loot: Vec::new(),
             particles: Vec::new(),
             floats: Vec::new(),
-            perk_choices: Vec::new(),
-            toast: "ACT I: 呪われた石窟 — 敵を討ち装備を拾え！".to_string(),
-            toast_timer: 3.5,
-            toast_color: "#e6c27a",
-            game_over: false,
+            overlay: OverlayMode::None,
+            class_cursor: 0,
+            inv_cursor: 0,
+            orb_cursor: 0,
+            stash_cursor: 0,
+            skill_cursor: 0,
+            link_cursor: 0,
+            tree_cursor: class.start_node(),
+            wp_cursor: 1,
+            atlas_cursor: 0,
+            toast: "拠点キャンプ — 北の転送陣で [E] を押して冒険へ！".to_string(),
+            toast_timer: 4.0,
+            toast_color: "#ffdf5c",
             input: ExileInput::default(),
         };
-        g.spawn_wave(1);
+        let st = g.stats();
+        g.hp = st.max_hp;
+        g.es = st.max_es;
+        g.mp = st.max_mp;
+        g.center_camera();
         g
     }
 
-    pub fn restart(&mut self, seed: u32) {
-        let best = self.best_wave.max(self.wave);
-        *self = Self::new(seed, best);
-    }
-
-    fn next_rand(&mut self) -> u32 {
-        let mut x = self.rng;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.rng = x;
-        x
-    }
-
-    fn randf(&mut self) -> f64 {
-        (self.next_rand() as f64) / (u32::MAX as f64)
-    }
-
-    pub fn total_atk(&self) -> f64 {
-        self.base_atk
-            + self.eq_weapon.as_ref().map(|i| i.atk).unwrap_or(0.0)
-            + self.eq_ring.as_ref().map(|i| i.atk).unwrap_or(0.0)
-    }
-
-    pub fn total_crit(&self) -> f64 {
-        (self.crit_chance
-            + self.eq_weapon.as_ref().map(|i| i.crit_bonus).unwrap_or(0.0)
-            + self.eq_ring.as_ref().map(|i| i.crit_bonus).unwrap_or(0.0))
-        .min(0.85)
-    }
-
-    pub fn total_leech(&self) -> f64 {
-        self.leech + self.eq_ring.as_ref().map(|i| i.leech_bonus).unwrap_or(0.0)
-    }
-
-    fn show_toast(&mut self, msg: impl Into<String>, color: &'static str) {
-        self.toast = msg.into();
-        self.toast_timer = 2.6;
-        self.toast_color = color;
-    }
-
-    fn emit_particles(&mut self, x: f64, y: f64, color: &'static str, count: usize, speed: f64) {
-        if self.particles.len() > 180 {
-            return;
-        }
-        for _ in 0..count {
-            let ang = self.randf() * std::f64::consts::TAU;
-            let spd = (0.35 + self.randf() * 0.65) * speed;
-            let life = 0.22 + self.randf() * 0.28;
-            let size = 2.0 + self.randf() * 2.5;
-            self.particles.push(Particle {
-                x,
-                y,
-                vx: ang.cos() * spd,
-                vy: ang.sin() * spd,
-                color,
-                size,
-                life,
-                max_life: life,
-            });
-        }
-    }
-
-    fn spawn_float(&mut self, x: f64, y: f64, text: String, color: &'static str, crit: bool) {
-        if self.floats.len() > 40 {
-            self.floats.remove(0);
-        }
-        self.floats.push(FloatNum {
-            x,
-            y,
-            vy: if crit { -52.0 } else { -36.0 },
-            text,
-            color,
-            life: if crit { 0.9 } else { 0.65 },
-            crit,
-        });
-    }
-
-    pub fn spawn_wave(&mut self, wave: u32) {
-        self.wave = wave;
-        if wave > self.best_wave {
-            self.best_wave = wave;
-        }
-        self.projs.clear();
-        self.telegraphs.clear();
-
-        let count = 4 + (wave as usize * 2).min(14);
-        for i in 0..count {
-            let side = i % 4;
-            let (x, y) = match side {
-                0 => (ARENA_X + 24.0 + self.randf() * (ARENA_W - 48.0), ARENA_Y + 24.0),
-                1 => (ARENA_X + 24.0 + self.randf() * (ARENA_W - 48.0), ARENA_Y + ARENA_H - 24.0),
-                2 => (ARENA_X + 24.0, ARENA_Y + 24.0 + self.randf() * (ARENA_H - 48.0)),
-                _ => (ARENA_X + ARENA_W - 24.0, ARENA_Y + 24.0 + self.randf() * (ARENA_H - 48.0)),
-            };
-            let roll = self.next_rand() % 100;
-            let kind = if roll < 42 {
-                EEnemyKind::Blight
-            } else if roll < 76 {
-                EEnemyKind::Knight
-            } else {
-                EEnemyKind::Cultist
-            };
-            let scale = 1.0 + (wave.saturating_sub(1) as f64) * 0.22;
-            let (hp, speed, atk, radius) = match kind {
-                EEnemyKind::Blight => (36.0 * scale, 56.0 + wave as f64 * 1.5, 9.0 * scale, 15.0),
-                EEnemyKind::Knight => (68.0 * scale, 48.0 + wave as f64 * 1.2, 14.0 * scale, 18.0),
-                EEnemyKind::Cultist => (46.0 * scale, 40.0, 12.0 * scale, 17.0),
-                EEnemyKind::Boss => unreachable!(),
-            };
-            let attack_cd = 1.0 + self.randf() * 1.4;
-            self.enemies.push(EEnemy {
-                x,
-                y,
-                hp,
-                max_hp: hp,
-                speed,
-                atk,
-                radius,
-                kind,
-                attack_cd,
-                hit_flash: 0.0,
-                burn_t: 0.0,
-                chill_t: 0.0,
-                facing_left: x > self.px,
-            });
-        }
-
-        // Act Boss every 3 waves!
-        if wave % 3 == 0 {
-            let scale = 1.0 + (wave.saturating_sub(1) as f64) * 0.28;
-            let bhp = 360.0 * scale;
-            self.enemies.push(EEnemy {
-                x: ARENA_X + ARENA_W * 0.5,
-                y: ARENA_Y + 46.0,
-                hp: bhp,
-                max_hp: bhp,
-                speed: 44.0,
-                atk: 26.0 * scale,
-                radius: 30.0,
-                kind: EEnemyKind::Boss,
-                attack_cd: 1.6,
-                hit_flash: 0.0,
-                burn_t: 0.0,
-                chill_t: 0.0,
-                facing_left: false,
-            });
-            self.show_toast(format!("BOSS出現: 漆黒の魔王 (WAVE {wave}) — 赤円を回避せよ！"), "#ff5c33");
+    pub fn load_from_json(&mut self, json: &str) -> bool {
+        let Ok(save) = serde_json::from_str::<ExileSave>(json) else {
+            return false;
+        };
+        self.class = save.class;
+        self.level = save.level.max(1);
+        self.exp = save.exp;
+        self.next_exp = save.next_exp.max(40);
+        self.passive_points = save.passive_points;
+        self.allocated_nodes = if save.allocated_nodes.is_empty() {
+            vec![0, save.class.start_node()]
         } else {
-            self.show_toast(format!("WAVE {wave} 開始！"), "#e6c27a");
-        }
-    }
-
-    pub fn roll_loot(&mut self, is_boss: bool) -> LootItem {
-        let r = self.next_rand() % 100;
-        let rarity = if is_boss {
-            if r < 28 { Rarity::Unique } else { Rarity::Rare }
-        } else if r < 6 {
-            Rarity::Unique
-        } else if r < 24 {
-            Rarity::Rare
-        } else if r < 60 {
-            Rarity::Magic
+            save.allocated_nodes
+        };
+        self.equipped = save.equipped;
+        self.inventory = save.inventory;
+        self.stash = save.stash;
+        self.orbs = save.orbs;
+        self.skills = save.skills;
+        self.unlocked_skills = save.unlocked_skills;
+        self.unlocked_supports = save.unlocked_supports;
+        self.unlocked_zones = if save.unlocked_zones.is_empty() {
+            vec![ZoneKind::Camp, ZoneKind::Ruins]
         } else {
-            Rarity::Normal
+            save.unlocked_zones
         };
-        let mult = match rarity {
-            Rarity::Normal => 1.0,
-            Rarity::Magic => 1.45,
-            Rarity::Rare => 2.0,
-            Rarity::Unique => 2.7,
-        };
-        let tier = 1.0 + (self.wave.saturating_sub(1) as f64) * 0.2;
-        let slot = match self.next_rand() % 3 {
-            0 => Slot::Weapon,
-            1 => Slot::Armor,
-            _ => Slot::Ring,
-        };
-        let (name, atk, max_hp, crit_bonus, leech_bonus) = match (slot, rarity) {
-            (Slot::Weapon, Rarity::Unique) => ("灰燼の大剣", 18.0 * tier * mult, 0.0, 0.10, 0.0),
-            (Slot::Weapon, Rarity::Rare) => ("黒鉄の処刑剣", 11.0 * tier * mult, 0.0, 0.05, 0.0),
-            (Slot::Weapon, Rarity::Magic) => ("鋭利な長剣", 8.0 * tier * mult, 0.0, 0.02, 0.0),
-            (Slot::Weapon, Rarity::Normal) => ("鉄の大剣", 5.0 * tier, 0.0, 0.0, 0.0),
-            (Slot::Armor, Rarity::Unique) => ("深淵の黒鎧", 0.0, 48.0 * tier * mult, 0.0, 0.0),
-            (Slot::Armor, Rarity::Rare) => ("聖堂の重鎧", 0.0, 32.0 * tier * mult, 0.0, 0.0),
-            (Slot::Armor, Rarity::Magic) => ("鎖帷子の胸当", 0.0, 22.0 * tier * mult, 0.0, 0.0),
-            (Slot::Armor, Rarity::Normal) => ("古びた鉄鎧", 0.0, 14.0 * tier, 0.0, 0.0),
-            (Slot::Ring, Rarity::Unique) => ("血渇の紅指輪", 5.0 * tier, 15.0, 0.08, 2.5),
-            (Slot::Ring, Rarity::Rare) => ("ルビーの指輪", 4.0 * tier, 12.0, 0.06, 1.0),
-            (Slot::Ring, Rarity::Magic) => ("青玉の指環", 2.5 * tier, 8.0, 0.03, 0.5),
-            (Slot::Ring, Rarity::Normal) => ("銅の指輪", 1.5 * tier, 5.0, 0.01, 0.0),
-        };
-        LootItem {
-            name,
-            slot,
-            rarity,
-            atk,
-            max_hp,
-            crit_bonus,
-            leech_bonus,
-        }
-    }
-
-    pub fn try_pickup_loot(&mut self) -> bool {
-        let mut best_idx: Option<usize> = None;
-        let mut best_d = 46.0;
-        for (i, gl) in self.loot.iter().enumerate() {
-            let d = ((gl.x - self.px).powi(2) + (gl.y - self.py).powi(2)).sqrt();
-            if d < best_d {
-                best_d = d;
-                best_idx = Some(i);
-            }
-        }
-        let Some(idx) = best_idx else { return false };
-        let gl = self.loot.remove(idx);
-        let item = gl.item;
-        let old_hp = match item.slot {
-            Slot::Armor => self.eq_armor.as_ref().map(|i| i.max_hp).unwrap_or(0.0),
-            Slot::Ring => self.eq_ring.as_ref().map(|i| i.max_hp).unwrap_or(0.0),
-            Slot::Weapon => 0.0,
-        };
-        match item.slot {
-            Slot::Weapon => self.eq_weapon = Some(item.clone()),
-            Slot::Armor => self.eq_armor = Some(item.clone()),
-            Slot::Ring => self.eq_ring = Some(item.clone()),
-        }
-        if item.slot != Slot::Weapon {
-            let delta = item.max_hp - old_hp;
-            self.max_hp = (self.max_hp + delta).max(40.0);
-            if delta > 0.0 {
-                self.hp = (self.hp + delta).min(self.max_hp);
-            } else {
-                self.hp = self.hp.min(self.max_hp);
-            }
-        }
-        self.emit_particles(self.px, self.py, item.rarity.color(), 10, 75.0);
-        self.show_toast(format!("装備: [{}] {}", item.rarity.label(), item.name), item.rarity.color());
+        self.cleared_bosses = save.cleared_bosses;
+        self.atlas_tier = save.atlas_tier.max(1);
+        self.best_atlas_tier = save.best_atlas_tier.max(self.best_atlas_tier);
+        self.best_wave = self.best_atlas_tier;
+        self.kills = save.kills;
+        self.next_item_id = save.next_item_id.max(10);
+        self.overlay = OverlayMode::None;
+        self.enter_zone(ZoneKind::Camp, self.atlas_tier);
+        let st = self.stats();
+        self.hp = st.max_hp;
+        self.es = st.max_es;
+        self.mp = st.max_mp;
+        self.show_toast("セーブデータを読み込みました", "#7bed9f");
         true
     }
 
-    pub fn use_life_flask(&mut self) {
-        if self.game_over || self.life_flask == 0 || self.hp >= self.max_hp {
-            return;
-        }
-        self.life_flask -= 1;
-        let heal = self.max_hp * 0.45;
-        self.hp = (self.hp + heal).min(self.max_hp);
-        self.emit_particles(self.px, self.py, "#d93838", 12, 65.0);
-        self.spawn_float(self.px, self.py - 28.0, format!("+{heal:.0}"), "#54ff77", false);
+    pub fn export_save_json(&self) -> String {
+        let save = ExileSave {
+            class: self.class,
+            level: self.level,
+            exp: self.exp,
+            next_exp: self.next_exp,
+            passive_points: self.passive_points,
+            allocated_nodes: self.allocated_nodes.clone(),
+            equipped: self.equipped.clone(),
+            inventory: self.inventory.clone(),
+            stash: self.stash.clone(),
+            orbs: self.orbs.clone(),
+            skills: self.skills.clone(),
+            unlocked_skills: self.unlocked_skills.clone(),
+            unlocked_supports: self.unlocked_supports.clone(),
+            unlocked_zones: self.unlocked_zones.clone(),
+            cleared_bosses: self.cleared_bosses.clone(),
+            atlas_tier: self.atlas_tier,
+            best_atlas_tier: self.best_atlas_tier,
+            kills: self.kills,
+            next_item_id: self.next_item_id,
+        };
+        serde_json::to_string(&save).unwrap_or_default()
     }
 
-    pub fn use_mana_flask(&mut self) {
-        if self.game_over || self.mana_flask == 0 || self.mp >= self.max_mp {
-            return;
+    pub fn stats(&self) -> ComputedStats {
+        let (b_hp, b_es, b_mp, b_atk, b_spd, b_crit) = self.class.base_stats();
+        let lv = (self.level.saturating_sub(1)) as f64;
+        let mut atk = b_atk + lv * 2.5;
+        let mut max_hp = b_hp + lv * 14.0;
+        let mut max_es = b_es + lv * 6.0;
+        let max_mp = b_mp + lv * 6.0;
+        let mut flat_speed = b_spd;
+        let mut speed_pct = 0.0;
+        let mut atk_speed = 1.0;
+        let mut crit_chance = b_crit;
+        let mut crit_mult = 1.65;
+        let mut leech = 0.0;
+        let mut stagger_mult = 1.0;
+        let mut item_rarity = 0.0;
+        let mut fire_res = 0.0;
+        let mut cold_res = 0.0;
+        let mut light_res = 0.0;
+
+        for item in self.equipped.iter().flatten() {
+            atk += item.total_atk();
+            max_hp += item.total_hp();
+            max_es += item.total_es();
+            flat_speed += item.base_speed;
+            crit_chance += item.stat_sum(AffixStat::CritChance);
+            crit_mult += item.stat_sum(AffixStat::CritMult);
+            speed_pct += item.stat_sum(AffixStat::MoveSpeed);
+            atk_speed += item.stat_sum(AffixStat::AtkSpeed);
+            leech += item.stat_sum(AffixStat::LifeLeech);
+            stagger_mult += item.stat_sum(AffixStat::Stagger);
+            item_rarity += item.stat_sum(AffixStat::ItemRarity);
+            fire_res += item.stat_sum(AffixStat::FireRes);
+            cold_res += item.stat_sum(AffixStat::ColdRes);
+            light_res += item.stat_sum(AffixStat::LightRes);
         }
-        self.mana_flask -= 1;
-        let gain = self.max_mp * 0.6;
-        self.mp = (self.mp + gain).min(self.max_mp);
-        self.emit_particles(self.px, self.py, "#4f9dff", 10, 55.0);
-        self.spawn_float(self.px, self.py - 28.0, format!("+{gain:.0}MP"), "#7bb8ff", false);
+
+        for &nid in &self.allocated_nodes {
+            if let Some(n) = PASSIVE_NODES.get(nid) {
+                atk += n.atk;
+                max_hp += n.hp;
+                max_es += n.es;
+                crit_chance += n.crit;
+                crit_mult += n.crit_mult;
+                speed_pct += n.speed;
+                atk_speed += n.atk_speed;
+                leech += n.leech;
+                stagger_mult += n.stagger;
+                item_rarity += n.rarity;
+            }
+        }
+
+        if self.haste_buff_t > 0.0 {
+            speed_pct += 0.35;
+        }
+
+        ComputedStats {
+            atk: atk.max(8.0),
+            max_hp: max_hp.max(50.0),
+            max_es: max_es.max(0.0),
+            max_mp: max_mp.max(40.0),
+            speed: (flat_speed * (1.0 + speed_pct)).clamp(90.0, 310.0),
+            atk_speed: atk_speed.clamp(0.7, 2.5),
+            crit_chance: crit_chance.clamp(0.05, 0.85),
+            crit_mult: crit_mult.clamp(1.25, 4.0),
+            leech: leech.max(0.0),
+            stagger_mult: stagger_mult.max(0.5),
+            item_rarity: item_rarity.max(0.0),
+            fire_res: fire_res.clamp(-0.5, 0.75),
+            cold_res: cold_res.clamp(-0.5, 0.75),
+            light_res: light_res.clamp(-0.5, 0.75),
+        }
     }
 
-    pub fn trigger_attack(&mut self) {
-        if self.game_over || !self.perk_choices.is_empty() || self.atk_cd > 0.0 {
+    pub fn show_toast(&mut self, msg: impl Into<String>, color: &'static str) {
+        self.toast = msg.into();
+        self.toast_timer = 3.0;
+        self.toast_color = color;
+    }
+
+    pub fn enter_zone(&mut self, zone: ZoneKind, atlas_tier: u32) {
+        self.zone_seed = xorshift32(&mut self.rng);
+        self.atlas_tier = atlas_tier.max(1);
+        self.map = generate_zone(zone, self.zone_seed, self.atlas_tier);
+        self.px = self.map.spawn_x;
+        self.py = self.map.spawn_y;
+        self.projs.clear();
+        self.telegraphs.clear();
+        self.slashes.clear();
+        self.beams.clear();
+        self.loot.clear();
+        self.particles.clear();
+        self.floats.clear();
+        self.enemies.clear();
+        self.zone_boss_alive = false;
+        self.overlay = OverlayMode::None;
+        self.input = ExileInput::default();
+
+        let z_scale = match zone {
+            ZoneKind::Camp => 1.0,
+            ZoneKind::Ruins => 1.0,
+            ZoneKind::CrystalCave => 1.75,
+            ZoneKind::ObsidianForge => 2.65,
+            ZoneKind::AtlasMap => 3.2 + (self.atlas_tier.saturating_sub(1) as f64) * 0.75,
+        };
+        self.atlas_mod_label = match zone {
+            ZoneKind::AtlasMap => format!("Tier {} (+{}% 報酬)", self.atlas_tier, self.atlas_tier * 25),
+            _ => "通常".to_string(),
+        };
+
+        for sp in &self.map.spawns {
+            let tier_hp = match sp.tier {
+                EnemyTier::Normal => 1.0,
+                EnemyTier::Magic => 1.9,
+                EnemyTier::Rare => 3.1,
+                EnemyTier::Boss => 7.5,
+            };
+            let tier_atk = match sp.tier {
+                EnemyTier::Normal => 1.0,
+                EnemyTier::Magic => 1.25,
+                EnemyTier::Rare => 1.5,
+                EnemyTier::Boss => 2.0,
+            };
+            let (b_hp, b_spd, b_atk, rad) = match sp.archetype {
+                EnemyArchetype::Blight => (36.0, 68.0, 9.0, 14.0),
+                EnemyArchetype::Knight => (62.0, 56.0, 13.0, 17.0),
+                EnemyArchetype::Cultist => (42.0, 50.0, 12.0, 15.0),
+                EnemyArchetype::Golem => (88.0, 40.0, 16.0, 20.0),
+                EnemyArchetype::Boss => (125.0, 54.0, 21.0, 28.0),
+            };
+            let armored = if sp.rare_mod == Some(RareMod::Armored) { 1.45 } else { 1.0 };
+            let hasted = if sp.rare_mod == Some(RareMod::Hasted) { 1.45 } else { 1.0 };
+            let hp = b_hp * z_scale * tier_hp * armored;
+            let max_stagger = match sp.tier {
+                EnemyTier::Normal => 45.0,
+                EnemyTier::Magic => 85.0 * z_scale.sqrt(),
+                EnemyTier::Rare => 140.0 * z_scale.sqrt(),
+                EnemyTier::Boss => 240.0 * z_scale.sqrt(),
+            };
+            if sp.tier == EnemyTier::Boss {
+                self.zone_boss_alive = true;
+            }
+            self.enemies.push(EEnemy {
+                x: sp.x,
+                y: sp.y,
+                home_x: sp.x,
+                home_y: sp.y,
+                hp,
+                max_hp: hp,
+                stagger: 0.0,
+                max_stagger,
+                stunned_t: 0.0,
+                speed: b_spd * hasted,
+                atk: b_atk * z_scale * tier_atk,
+                radius: rad,
+                tier: sp.tier,
+                archetype: sp.archetype,
+                rare_mod: sp.rare_mod,
+                aggro: false,
+                attack_cd: 0.8 + randf(&mut self.rng) * 1.1,
+                hit_flash: 0.0,
+                burn_t: 0.0,
+                chill_t: 0.0,
+                facing_left: sp.x > self.px,
+                phase2: false,
+            });
+        }
+
+        if zone == ZoneKind::Camp {
+            let st = self.stats();
+            self.hp = st.max_hp;
+            self.es = st.max_es;
+            self.mp = st.max_mp;
+            self.life_flask = self.life_flask_max;
+            self.mana_flask = self.mana_flask_max;
+            self.speed_flask = self.speed_flask_max;
+            self.show_toast("拠点キャンプ — HP/ES/瓶を回復しました", "#5ce07f");
+        } else {
+            self.show_toast(format!("{} — BOSSを討伐せよ！", zone.title()), "#ffdf5c");
+        }
+        self.center_camera();
+    }
+
+    pub fn center_camera(&mut self) {
+        let tx = self.px - VIEW_W * 0.5;
+        let ty = self.py - VIEW_H * 0.48;
+        let max_x = (self.map.world_w() - VIEW_W).max(0.0);
+        let max_y = (self.map.world_h() - VIEW_H).max(0.0);
+        self.cam_x = tx.clamp(0.0, max_x);
+        self.cam_y = ty.clamp(0.0, max_y);
+    }
+
+    pub fn aim_at_canvas(&mut self, cx: f64, cy: f64) {
+        let wx = self.cam_x + cx;
+        let wy = self.cam_y + cy;
+        let dx = wx - self.px;
+        let dy = wy - self.py;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len > 4.0 {
+            self.fx = dx / len;
+            self.fy = dy / len;
+            self.facing_left = self.fx < -0.05;
+        }
+    }
+
+    // ---------- Combat Actions ----------
+
+    pub fn trigger_skill(&mut self, slot_idx: usize) {
+        if self.overlay != OverlayMode::None || slot_idx >= 4 {
             return;
         }
-        let spd_factor = 145.0 / self.speed.max(100.0);
-        self.atk_cd = (0.28 * spd_factor).max(0.14);
-        self.slash_timer = 0.14;
-        let sx = self.px + self.fx * 32.0;
-        let sy = self.py + self.fy * 32.0;
-        let radius = 44.0 * self.nova_amp;
-        let base_dmg = self.total_atk();
-        let crit_c = self.total_crit();
-        let crit_m = self.crit_mult;
-        let leech = self.total_leech();
-        let ignite = self.has_ignite;
-        let frost = self.has_frost;
+        if self.map.kind == ZoneKind::Camp {
+            self.show_toast("拠点では攻撃できません。転送陣から出撃！", "#ffdf5c");
+            return;
+        }
+        if self.skill_cds[slot_idx] > 0.0 {
+            return;
+        }
+        let skill_slot = self.skills[slot_idx].clone();
+        let eff = calc_skill_stats(&skill_slot);
+        if self.mp < eff.mp_cost {
+            self.show_toast("MP不足！ [2] マナフラスコを使用", "#66b2ff");
+            return;
+        }
+        let st = self.stats();
+        self.mp -= eff.mp_cost;
+        self.skill_cds[slot_idx] = (eff.cooldown / st.atk_speed).max(0.14);
 
-        let mut hit_any = false;
-        let mut hit_events: Vec<(f64, f64, f64, bool)> = Vec::new();
-        for i in 0..self.enemies.len() {
-            let ex = self.enemies[i].x;
-            let ey = self.enemies[i].y;
-            let er = self.enemies[i].radius;
-            let d = ((ex - sx).powi(2) + (ey - sy).powi(2)).sqrt();
-            if d <= radius + er {
-                let is_crit = self.randf() < crit_c;
-                let dmg = if is_crit { base_dmg * crit_m } else { base_dmg };
-                let e = &mut self.enemies[i];
-                e.hp -= dmg;
-                e.hit_flash = 0.11;
-                if ignite { e.burn_t = 3.0; }
-                if frost { e.chill_t = 3.0; }
-                // Knockback
-                let nx = (ex - self.px) / ((ex - self.px).powi(2) + (ey - self.py).powi(2)).sqrt().max(1.0);
-                let ny = (ey - self.py) / ((ex - self.px).powi(2) + (ey - self.py).powi(2)).sqrt().max(1.0);
-                let kb = if e.kind == EEnemyKind::Boss { 4.0 } else { 14.0 };
-                e.x = (e.x + nx * kb).clamp(ARENA_X + er, ARENA_X + ARENA_W - er);
-                e.y = (e.y + ny * kb).clamp(ARENA_Y + er, ARENA_Y + ARENA_H - er);
-                hit_events.push((ex, ey, dmg, is_crit));
-                hit_any = true;
+        let base_dmg = st.atk * eff.dmg_mult;
+        let base_stagger = 22.0 * eff.stagger_mult * st.stagger_mult;
+        let aim_ang = self.fy.atan2(self.fx);
+
+        match skill_slot.skill {
+            SkillGem::HeavyCleave => {
+                self.slashes.push(SlashFx {
+                    x: self.px,
+                    y: self.py,
+                    angle: aim_ang,
+                    radius: eff.radius,
+                    timer: 0.18,
+                    max_timer: 0.18,
+                    color: skill_slot.skill.color(),
+                    is_ring: false,
+                });
+                self.hit_arc(aim_ang, eff.radius, 1.35, base_dmg, base_stagger, &eff, &st);
             }
-        }
-        for (ex, ey, dmg, is_crit) in hit_events {
-            self.spawn_float(
-                ex,
-                ey - 22.0,
-                if is_crit { format!("{dmg:.0}!") } else { format!("{dmg:.0}") },
-                if is_crit { "#ffd24d" } else { "#f0e6d2" },
-                is_crit,
-            );
-            self.emit_particles(ex, ey, if is_crit { "#ffd24d" } else { "#b82929" }, if is_crit { 9 } else { 5 }, 95.0);
-            if leech > 0.0 {
-                self.hp = (self.hp + leech).min(self.max_hp);
+            SkillGem::GroundSlam => {
+                self.slashes.push(SlashFx {
+                    x: self.px + self.fx * 26.0,
+                    y: self.py + self.fy * 26.0,
+                    angle: aim_ang,
+                    radius: eff.radius,
+                    timer: 0.28,
+                    max_timer: 0.28,
+                    color: "#ff9f43",
+                    is_ring: true,
+                });
+                self.shake = self.shake.max(6.0);
+                self.hit_circle(
+                    self.px + self.fx * 26.0,
+                    self.py + self.fy * 26.0,
+                    eff.radius,
+                    base_dmg,
+                    base_stagger,
+                    &eff,
+                    &st,
+                );
             }
-        }
-        if hit_any {
-            self.hitstop = 0.025;
-            self.shake = self.shake.max(4.0);
+            SkillGem::Whirlwind => {
+                self.slashes.push(SlashFx {
+                    x: self.px,
+                    y: self.py,
+                    angle: self.time * 12.0,
+                    radius: eff.radius,
+                    timer: 0.22,
+                    max_timer: 0.22,
+                    color: "#7bed9f",
+                    is_ring: true,
+                });
+                self.hit_circle(self.px, self.py, eff.radius, base_dmg, base_stagger, &eff, &st);
+            }
+            SkillGem::PiercingArrow => {
+                let n = eff.proj_count;
+                for i in 0..n {
+                    let spread = if n == 1 {
+                        0.0
+                    } else {
+                        ((i as f64) / ((n - 1) as f64) - 0.5) * 0.34
+                    };
+                    let a = aim_ang + spread;
+                    self.projs.push(EProj {
+                        x: self.px + a.cos() * 14.0,
+                        y: self.py + a.sin() * 14.0,
+                        vx: a.cos() * 340.0,
+                        vy: a.sin() * 340.0,
+                        dmg: base_dmg,
+                        stagger: base_stagger,
+                        life: 0.95,
+                        friendly: true,
+                        color: "#7bed9f",
+                        radius: 6.0,
+                        pierce: eff.pierce,
+                        hit_ids: Vec::new(),
+                        ignite: eff.ignite,
+                        freeze: eff.freeze,
+                        leech: eff.leech_hit + st.leech,
+                        crit_bonus: eff.crit_bonus,
+                        crit_mult_bonus: eff.crit_mult_bonus,
+                    });
+                }
+            }
+            SkillGem::RainOfArrows => {
+                let tx = self.px + self.fx * 92.0;
+                let ty = self.py + self.fy * 92.0;
+                self.telegraphs.push(Telegraph {
+                    x: tx,
+                    y: ty,
+                    radius: eff.radius,
+                    timer: 0.38,
+                    max_timer: 0.38,
+                    dmg: base_dmg,
+                    friendly: true,
+                    color: "#7bed9f",
+                    stagger: base_stagger,
+                });
+            }
+            SkillGem::Fireball => {
+                let n = eff.proj_count;
+                for i in 0..n {
+                    let spread = if n == 1 {
+                        0.0
+                    } else {
+                        ((i as f64) / ((n - 1) as f64) - 0.5) * 0.42
+                    };
+                    let a = aim_ang + spread;
+                    self.projs.push(EProj {
+                        x: self.px + a.cos() * 14.0,
+                        y: self.py + a.sin() * 14.0,
+                        vx: a.cos() * 270.0,
+                        vy: a.sin() * 270.0,
+                        dmg: base_dmg,
+                        stagger: base_stagger,
+                        life: 1.15,
+                        friendly: true,
+                        color: "#ff8c2e",
+                        radius: 9.0,
+                        pierce: eff.pierce,
+                        hit_ids: Vec::new(),
+                        ignite: true,
+                        freeze: eff.freeze,
+                        leech: eff.leech_hit + st.leech,
+                        crit_bonus: eff.crit_bonus,
+                        crit_mult_bonus: eff.crit_mult_bonus,
+                    });
+                }
+            }
+            SkillGem::ArcLightning => {
+                self.cast_arc_lightning(eff.radius, eff.chains + 1, base_dmg, base_stagger, &eff, &st);
+            }
+            SkillGem::FrostNova => {
+                self.slashes.push(SlashFx {
+                    x: self.px,
+                    y: self.py,
+                    angle: 0.0,
+                    radius: eff.radius,
+                    timer: 0.32,
+                    max_timer: 0.32,
+                    color: "#66d9ff",
+                    is_ring: true,
+                });
+                self.hit_circle(self.px, self.py, eff.radius, base_dmg, base_stagger, &eff, &st);
+            }
         }
     }
 
     pub fn trigger_roll(&mut self) {
-        if self.game_over || !self.perk_choices.is_empty() || self.roll_cd > 0.0 {
+        if self.overlay != OverlayMode::None || self.roll_cd > 0.0 {
             return;
         }
-        self.roll_cd = 0.85;
-        self.roll_timer = 0.22;
-        self.invuln = 0.34;
-        self.emit_particles(self.px, self.py + 8.0, "#9a928a", 8, 70.0);
+        self.roll_timer = 0.24;
+        self.roll_cd = 0.72;
+        self.invuln = 0.30;
+        self.emit_particles(self.px, self.py, "#b8d0ff", 8, 95.0);
     }
 
-    pub fn trigger_fireball(&mut self) {
-        if self.game_over || !self.perk_choices.is_empty() || self.fire_cd > 0.0 || self.mp < 16.0 {
+    pub fn use_life_flask(&mut self) {
+        if self.life_flask == 0 {
+            self.show_toast("ライフフラスコが空です", "#ff7a7a");
             return;
         }
-        self.mp -= 16.0;
-        self.fire_cd = 0.55;
-        let base_ang = self.fy.atan2(self.fx);
-        let count = 1 + self.extra_proj;
-        let spread = 0.22;
-        let dmg = self.total_atk() * 1.45 * self.nova_amp;
-        for i in 0..count {
-            let offset = (i as f64 - (count as f64 - 1.0) * 0.5) * spread;
-            let a = base_ang + offset;
-            self.projs.push(EProj {
-                x: self.px + a.cos() * 14.0,
-                y: self.py + a.sin() * 14.0,
-                vx: a.cos() * 310.0,
-                vy: a.sin() * 310.0,
-                dmg,
-                life: 1.5,
-                friendly: true,
-                is_frost: false,
-                pierce: 0,
+        let st = self.stats();
+        self.life_flask -= 1;
+        let heal = st.max_hp * 0.55;
+        self.hp = (self.hp + heal).min(st.max_hp);
+        self.spawn_float(self.px, self.py - 26.0, format!("+{:.0}", heal), "#5ce07f", false);
+        self.emit_particles(self.px, self.py, "#5ce07f", 10, 75.0);
+    }
+
+    pub fn use_mana_flask(&mut self) {
+        if self.mana_flask == 0 {
+            self.show_toast("マナフラスコが空です", "#66b2ff");
+            return;
+        }
+        let st = self.stats();
+        self.mana_flask -= 1;
+        let gain = st.max_mp * 0.65;
+        self.mp = (self.mp + gain).min(st.max_mp);
+        self.spawn_float(self.px, self.py - 26.0, format!("+{:.0}MP", gain), "#66b2ff", false);
+    }
+
+    pub fn use_speed_flask(&mut self) {
+        if self.speed_flask == 0 {
+            self.show_toast("疾走フラスコが空です", "#ffe066");
+            return;
+        }
+        self.speed_flask -= 1;
+        self.haste_buff_t = 4.0;
+        self.show_toast("疾走の瓶: 移動速度 +35% (4秒)", "#ffe066");
+    }
+
+    fn hit_arc(
+        &mut self,
+        aim_ang: f64,
+        radius: f64,
+        half_cone: f64,
+        dmg: f64,
+        stagger: f64,
+        eff: &crate::exile_data::EffectiveSkill,
+        st: &ComputedStats,
+    ) {
+        let mut hits = Vec::new();
+        for (i, e) in self.enemies.iter().enumerate() {
+            let dx = e.x - self.px;
+            let dy = e.y - self.py;
+            let d = (dx * dx + dy * dy).sqrt();
+            if d > radius + e.radius {
+                continue;
+            }
+            let ang = dy.atan2(dx);
+            let mut diff = ang - aim_ang;
+            while diff > std::f64::consts::PI {
+                diff -= std::f64::consts::TAU;
+            }
+            while diff < -std::f64::consts::PI {
+                diff += std::f64::consts::TAU;
+            }
+            if diff.abs() <= half_cone || d < e.radius + 22.0 {
+                hits.push(i);
+            }
+        }
+        for i in hits.into_iter().rev() {
+            self.damage_enemy(i, dmg, stagger, eff.ignite, eff.freeze, eff.leech_hit + st.leech, eff.crit_bonus, eff.crit_mult_bonus);
+        }
+    }
+
+    fn hit_circle(
+        &mut self,
+        cx: f64,
+        cy: f64,
+        radius: f64,
+        dmg: f64,
+        stagger: f64,
+        eff: &crate::exile_data::EffectiveSkill,
+        st: &ComputedStats,
+    ) {
+        let mut hits = Vec::new();
+        for (i, e) in self.enemies.iter().enumerate() {
+            let d = ((e.x - cx).powi(2) + (e.y - cy).powi(2)).sqrt();
+            if d <= radius + e.radius {
+                hits.push(i);
+            }
+        }
+        for i in hits.into_iter().rev() {
+            self.damage_enemy(i, dmg, stagger, eff.ignite, eff.freeze, eff.leech_hit + st.leech, eff.crit_bonus, eff.crit_mult_bonus);
+        }
+    }
+
+    fn cast_arc_lightning(
+        &mut self,
+        range: f64,
+        max_targets: u32,
+        dmg: f64,
+        stagger: f64,
+        eff: &crate::exile_data::EffectiveSkill,
+        st: &ComputedStats,
+    ) {
+        let mut visited: Vec<usize> = Vec::new();
+        let mut cur_x = self.px;
+        let mut cur_y = self.py;
+        for _ in 0..max_targets {
+            let mut best: Option<(usize, f64)> = None;
+            for (i, e) in self.enemies.iter().enumerate() {
+                if visited.contains(&i) {
+                    continue;
+                }
+                let d = ((e.x - cur_x).powi(2) + (e.y - cur_y).powi(2)).sqrt();
+                if d <= range && best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                    best = Some((i, d));
+                }
+            }
+            let Some((idx, _)) = best else { break };
+            let ex = self.enemies[idx].x;
+            let ey = self.enemies[idx].y;
+            self.beams.push(BeamFx {
+                x1: cur_x,
+                y1: cur_y,
+                x2: ex,
+                y2: ey,
+                timer: 0.16,
+                color: "#ffe066",
+            });
+            cur_x = ex;
+            cur_y = ey;
+            visited.push(idx);
+        }
+        visited.sort_unstable();
+        for idx in visited.into_iter().rev() {
+            self.damage_enemy(idx, dmg, stagger, eff.ignite, eff.freeze, eff.leech_hit + st.leech, eff.crit_bonus, eff.crit_mult_bonus);
+        }
+    }
+
+    fn damage_enemy(
+        &mut self,
+        idx: usize,
+        base_dmg: f64,
+        stagger_add: f64,
+        ignite: bool,
+        freeze: bool,
+        leech_hit: f64,
+        crit_bonus: f64,
+        crit_mult_bonus: f64,
+    ) {
+        if idx >= self.enemies.len() {
+            return;
+        }
+        let st = self.stats();
+        let is_crit = randf(&mut self.rng) < (st.crit_chance + crit_bonus).min(0.95);
+        let stunned_bonus = if self.enemies[idx].stunned_t > 0.0 { 1.45 } else { 1.0 };
+        let dmg = base_dmg * stunned_bonus * if is_crit { st.crit_mult + crit_mult_bonus } else { 1.0 };
+
+        let (ex, ey) = {
+            let e = &mut self.enemies[idx];
+            e.hp -= dmg;
+            e.hit_flash = 0.12;
+            e.aggro = true;
+            if ignite {
+                e.burn_t = 3.0;
+            }
+            if freeze {
+                e.chill_t = 3.0;
+            }
+            if e.stunned_t <= 0.0 {
+                e.stagger += stagger_add;
+                if e.stagger >= e.max_stagger {
+                    e.stagger = 0.0;
+                    e.stunned_t = 1.9;
+                    self.floats.push(FloatNum {
+                        x: e.x,
+                        y: e.y - 34.0,
+                        vy: -40.0,
+                        text: "HEAVY STUN!".to_string(),
+                        color: "#ffe066",
+                        life: 0.9,
+                        crit: true,
+                    });
+                }
+            }
+            (e.x, e.y)
+        };
+
+        if leech_hit > 0.0 {
+            self.hp = (self.hp + leech_hit).min(st.max_hp);
+        }
+        if is_crit {
+            self.hitstop = self.hitstop.max(0.025);
+            self.shake = self.shake.max(4.0);
+        }
+        let fx_jitter = (randf(&mut self.rng) - 0.5) * 14.0;
+        self.spawn_float(
+            ex + fx_jitter,
+            ey - 20.0,
+            format!("{:.0}{}", dmg, if is_crit { "!" } else { "" }),
+            if is_crit { "#ffdf5c" } else { "#ffffff" },
+            is_crit,
+        );
+        self.emit_particles(ex, ey, if is_crit { "#ffdf5c" } else { "#ff7a59" }, if is_crit { 8 } else { 4 }, 80.0);
+
+        if self.enemies[idx].hp <= 0.0 {
+            let dead = self.enemies.remove(idx);
+            self.on_enemy_killed(dead);
+        }
+    }
+
+    fn on_enemy_killed(&mut self, e: EEnemy) {
+        self.kills += 1;
+        // Flask charge refill
+        if self.kills % 4 == 0 && self.life_flask < self.life_flask_max {
+            self.life_flask += 1;
+        }
+        if self.kills % 5 == 0 && self.mana_flask < self.mana_flask_max {
+            self.mana_flask += 1;
+        }
+        if self.kills % 8 == 0 && self.speed_flask < self.speed_flask_max {
+            self.speed_flask += 1;
+        }
+
+        let xp_gain = match e.tier {
+            EnemyTier::Normal => 14,
+            EnemyTier::Magic => 28,
+            EnemyTier::Rare => 52,
+            EnemyTier::Boss => 160,
+        };
+        self.gain_exp(xp_gain);
+
+        let st = self.stats();
+        let z_lv = self.map.kind.recommended_lv() + self.atlas_tier.saturating_sub(1);
+        let drop_chance = match e.tier {
+            EnemyTier::Normal => 0.16,
+            EnemyTier::Magic => 0.40,
+            EnemyTier::Rare => 0.90,
+            EnemyTier::Boss => 1.0,
+        };
+        if randf(&mut self.rng) < drop_chance {
+            let count = if e.tier == EnemyTier::Boss { 3 } else { 1 };
+            for i in 0..count {
+                let item = roll_item(&mut self.rng, &mut self.next_item_id, z_lv, st.item_rarity, e.tier == EnemyTier::Boss && i == 0);
+                self.loot.push(GroundLoot {
+                    x: e.x + (i as f64 - 0.5) * 22.0,
+                    y: e.y + (randf(&mut self.rng) - 0.5) * 16.0,
+                    item: Some(item),
+                    orb: None,
+                    gem: None,
+                    skill_gem: None,
+                });
+            }
+        }
+        // Currency orb drops
+        let orb_chance = match e.tier {
+            EnemyTier::Normal => 0.10,
+            EnemyTier::Magic => 0.25,
+            EnemyTier::Rare => 0.55,
+            EnemyTier::Boss => 1.0,
+        };
+        if randf(&mut self.rng) < orb_chance {
+            let roll = xorshift32(&mut self.rng) % 100;
+            let orb = if roll < 38 {
+                OrbKind::Transmutation
+            } else if roll < 64 {
+                OrbKind::Augmentation
+            } else if roll < 82 {
+                OrbKind::Alchemy
+            } else if roll < 95 {
+                OrbKind::Chaos
+            } else {
+                OrbKind::Exalted
+            };
+            self.loot.push(GroundLoot {
+                x: e.x + 14.0,
+                y: e.y - 10.0,
+                item: None,
+                orb: Some(orb),
+                gem: None,
+                skill_gem: None,
             });
         }
-        self.emit_particles(self.px + self.fx * 14.0, self.py + self.fy * 14.0, "#ff9d2e", 7, 80.0);
-    }
-
-    pub fn trigger_frostwave(&mut self) {
-        if self.game_over || !self.perk_choices.is_empty() || self.frost_cd > 0.0 || self.mp < 20.0 {
-            return;
-        }
-        self.mp -= 20.0;
-        self.frost_cd = 1.25;
-        let base_ang = self.fy.atan2(self.fx);
-        let count = 3 + self.extra_proj;
-        let spread = 0.28;
-        let dmg = self.total_atk() * 1.05 * self.nova_amp;
-        for i in 0..count {
-            let offset = (i as f64 - (count as f64 - 1.0) * 0.5) * spread;
-            let a = base_ang + offset;
-            self.projs.push(EProj {
-                x: self.px + a.cos() * 12.0,
-                y: self.py + a.sin() * 12.0,
-                vx: a.cos() * 255.0,
-                vy: a.sin() * 255.0,
-                dmg,
-                life: 0.9,
-                friendly: true,
-                is_frost: true,
-                pierce: 2,
-            });
-        }
-        self.emit_particles(self.px + self.fx * 12.0, self.py + self.fy * 12.0, "#70d6ff", 10, 90.0);
-    }
-
-    pub fn choose_perk(&mut self, idx: usize) {
-        if idx >= self.perk_choices.len() {
-            return;
-        }
-        let perk = self.perk_choices[idx];
-        self.perk_choices.clear();
-        match perk {
-            SupportPerk::Multishot => self.extra_proj += 1,
-            SupportPerk::LethalCrit => {
-                self.crit_chance = (self.crit_chance + 0.12).min(0.8);
-                self.crit_mult += 0.4;
+        // Support / Skill Gem unlock drops
+        if (e.tier == EnemyTier::Rare || e.tier == EnemyTier::Boss) && randf(&mut self.rng) < 0.45 {
+            if let Some(&sup) = SupportGem::ALL.iter().find(|s| !self.unlocked_supports.contains(s)) {
+                self.loot.push(GroundLoot {
+                    x: e.x - 14.0,
+                    y: e.y + 10.0,
+                    item: None,
+                    orb: None,
+                    gem: Some(sup),
+                    skill_gem: None,
+                });
+            } else if let Some(&sk) = SkillGem::ALL.iter().find(|s| !self.unlocked_skills.contains(s)) {
+                self.loot.push(GroundLoot {
+                    x: e.x - 14.0,
+                    y: e.y + 10.0,
+                    item: None,
+                    orb: None,
+                    gem: None,
+                    skill_gem: Some(sk),
+                });
             }
-            SupportPerk::LifeLeech => self.leech += 2.0,
-            SupportPerk::SpellNova => self.nova_amp *= 1.25,
-            SupportPerk::Haste => self.speed *= 1.12,
-            SupportPerk::IronSkin => {
-                self.max_hp += 35.0;
-                self.hp = self.max_hp;
-            }
-            SupportPerk::Ignite => self.has_ignite = true,
-            SupportPerk::Frostbite => self.has_frost = true,
         }
-        let (title, _) = perk.label();
-        self.show_toast(format!("サポート強化: {title}"), "#ffd24d");
+
+        if e.tier == EnemyTier::Boss {
+            self.zone_boss_alive = false;
+            if !self.cleared_bosses.contains(&self.map.kind) {
+                self.cleared_bosses.push(self.map.kind);
+            }
+            if let Some(next) = self.map.kind.next_zone() {
+                if !self.unlocked_zones.contains(&next) {
+                    self.unlocked_zones.push(next);
+                    self.show_toast(format!("BOSS撃破！ {} を解放！", next.short()), "#ffdf5c");
+                }
+            } else if self.map.kind == ZoneKind::AtlasMap {
+                self.atlas_tier += 1;
+                if self.atlas_tier > self.best_atlas_tier {
+                    self.best_atlas_tier = self.atlas_tier;
+                    self.best_wave = self.best_atlas_tier;
+                }
+                self.show_toast(format!("ATLAS制覇！ Tier {} 解放！", self.atlas_tier), "#ffdf5c");
+            }
+            self.save_dirty = true;
+        }
     }
 
     fn gain_exp(&mut self, amount: u32) {
         self.exp += amount;
-        if self.exp >= self.next_exp {
+        while self.exp >= self.next_exp {
             self.exp -= self.next_exp;
             self.level += 1;
-            self.next_exp = (self.next_exp as f64 * 1.38) as u32;
-            self.max_hp += 14.0;
-            self.hp = self.max_hp;
-            self.mp = self.max_mp;
-            self.base_atk += 3.0;
-            self.open_perk_draft();
+            self.passive_points += 1;
+            self.next_exp = (self.next_exp as f64 * 1.28) as u32 + 18;
+            let st = self.stats();
+            self.hp = st.max_hp;
+            self.es = st.max_es;
+            self.mp = st.max_mp;
+            self.show_toast(format!("LEVEL UP! Lv.{} — [P] パッシブ +1！", self.level), "#ffdf5c");
+            self.emit_particles(self.px, self.py, "#ffdf5c", 18, 120.0);
+            self.save_dirty = true;
         }
     }
 
-    fn open_perk_draft(&mut self) {
-        let pool = [
-            SupportPerk::Multishot,
-            SupportPerk::LethalCrit,
-            SupportPerk::LifeLeech,
-            SupportPerk::SpellNova,
-            SupportPerk::Haste,
-            SupportPerk::IronSkin,
-            SupportPerk::Ignite,
-            SupportPerk::Frostbite,
-        ];
-        self.perk_choices.clear();
-        let mut guard = 0;
-        while self.perk_choices.len() < 3 && guard < 40 {
-            guard += 1;
-            let pick = pool[(self.next_rand() as usize) % pool.len()];
-            if !self.perk_choices.contains(&pick) {
-                self.perk_choices.push(pick);
+    // ---------- Interaction (E) ----------
+
+    pub fn interact(&mut self) {
+        if self.overlay != OverlayMode::None {
+            return;
+        }
+        // 1. Loot pickup
+        let mut best_loot: Option<(usize, f64)> = None;
+        for (i, gl) in self.loot.iter().enumerate() {
+            let d = ((gl.x - self.px).powi(2) + (gl.y - self.py).powi(2)).sqrt();
+            if d < 52.0 && best_loot.map(|(_, bd)| d < bd).unwrap_or(true) {
+                best_loot = Some((i, d));
+            }
+        }
+        if let Some((idx, _)) = best_loot {
+            let gl = self.loot.remove(idx);
+            if let Some(orb) = gl.orb {
+                self.orbs.add(orb, 1);
+                self.show_toast(format!("{}の宝珠を入手", orb.label()), orb.color());
+                self.save_dirty = true;
+                return;
+            }
+            if let Some(sup) = gl.gem {
+                if !self.unlocked_supports.contains(&sup) {
+                    self.unlocked_supports.push(sup);
+                }
+                self.show_toast(format!("サポートジェム [{}] 解放！(Kキー)", sup.short()), sup.color());
+                self.save_dirty = true;
+                return;
+            }
+            if let Some(sk) = gl.skill_gem {
+                if !self.unlocked_skills.contains(&sk) {
+                    self.unlocked_skills.push(sk);
+                }
+                self.show_toast(format!("スキルジェム [{}] 解放！(Kキー)", sk.jp()), sk.color());
+                self.save_dirty = true;
+                return;
+            }
+            if let Some(item) = gl.item {
+                if self.inventory.len() >= INVENTORY_CAP {
+                    self.show_toast("インベントリ満杯！ [I] で装備/分解してください", "#ff7a7a");
+                    self.loot.push(GroundLoot {
+                        x: gl.x,
+                        y: gl.y,
+                        item: Some(item),
+                        orb: None,
+                        gem: None,
+                        skill_gem: None,
+                    });
+                    return;
+                }
+                self.show_toast(format!("入手: {} [{}]", item.name, item.rarity.label()), item.rarity.color());
+                self.inventory.push(item);
+                self.save_dirty = true;
+                return;
+            }
+        }
+
+        // 2. Chests
+        for i in 0..self.map.chests.len() {
+            if self.map.chests[i].opened {
+                continue;
+            }
+            let cx = self.map.chests[i].x;
+            let cy = self.map.chests[i].y;
+            let d = ((cx - self.px).powi(2) + (cy - self.py).powi(2)).sqrt();
+            if d < 52.0 {
+                self.map.chests[i].opened = true;
+                let rare = self.map.chests[i].rare;
+                let st = self.stats();
+                let z_lv = self.map.kind.recommended_lv() + self.atlas_tier.saturating_sub(1);
+                let item = roll_item(&mut self.rng, &mut self.next_item_id, z_lv, st.item_rarity + if rare { 0.8 } else { 0.0 }, rare);
+                self.loot.push(GroundLoot {
+                    x: cx,
+                    y: cy + 16.0,
+                    item: Some(item),
+                    orb: None,
+                    gem: None,
+                    skill_gem: None,
+                });
+                self.orbs.add(if rare { OrbKind::Chaos } else { OrbKind::Transmutation }, 1);
+                self.show_toast(if rare { "宝箱からRare装備と混沌の宝珠！" } else { "宝箱を開けた！" }, "#ffdf5c");
+                self.save_dirty = true;
+                return;
+            }
+        }
+
+        // 3. Facilities
+        for fac in self.map.facilities.clone() {
+            let d = ((fac.x - self.px).powi(2) + (fac.y - self.py).powi(2)).sqrt();
+            if d < 58.0 {
+                match fac.kind {
+                    FacilityKind::Waypoint => {
+                        self.wp_cursor = 1.min(self.unlocked_zones.len().saturating_sub(1));
+                        self.overlay = OverlayMode::Waypoint;
+                    }
+                    FacilityKind::Stash => {
+                        self.stash_cursor = 0;
+                        self.overlay = OverlayMode::Stash;
+                    }
+                    FacilityKind::Salvage => {
+                        self.inv_cursor = 0;
+                        self.overlay = OverlayMode::Salvage;
+                    }
+                    FacilityKind::AtlasDevice => {
+                        self.atlas_cursor = 0;
+                        self.overlay = OverlayMode::AtlasDevice;
+                    }
+                    FacilityKind::HealingWell => {
+                        let st = self.stats();
+                        self.hp = st.max_hp;
+                        self.es = st.max_es;
+                        self.mp = st.max_mp;
+                        self.life_flask = self.life_flask_max;
+                        self.mana_flask = self.mana_flask_max;
+                        self.speed_flask = self.speed_flask_max;
+                        self.show_toast("泉の加護: HP・ES・MP・全フラスコ回復！", "#5ce07f");
+                    }
+                    FacilityKind::ExitPortal => {
+                        self.enter_zone(ZoneKind::Camp, self.atlas_tier);
+                    }
+                }
+                return;
             }
         }
     }
 
-    pub fn step(&mut self, dt: f64) {
-        if self.game_over || !self.perk_choices.is_empty() {
-            return;
-        }
+    // ---------- Tick Update ----------
+
+    pub fn step(&mut self, dt_raw: f64) {
+        let dt = dt_raw.min(0.05);
         self.time += dt;
-        self.toast_timer = (self.toast_timer - dt).max(0.0);
-        self.shake = (self.shake - dt * 18.0).max(0.0);
-
+        if self.toast_timer > 0.0 {
+            self.toast_timer -= dt;
+        }
+        if self.shake > 0.0 {
+            self.shake = (self.shake - dt * 20.0).max(0.0);
+        }
+        if self.overlay != OverlayMode::None {
+            return;
+        }
         if self.hitstop > 0.0 {
-            self.hitstop = (self.hitstop - dt).max(0.0);
+            self.hitstop -= dt;
             return;
         }
 
-        // Cooldowns & regen
-        self.atk_cd = (self.atk_cd - dt).max(0.0);
-        self.slash_timer = (self.slash_timer - dt).max(0.0);
-        self.roll_cd = (self.roll_cd - dt).max(0.0);
-        self.roll_timer = (self.roll_timer - dt).max(0.0);
-        self.invuln = (self.invuln - dt).max(0.0);
-        self.fire_cd = (self.fire_cd - dt).max(0.0);
-        self.frost_cd = (self.frost_cd - dt).max(0.0);
-        self.mp = (self.mp + 7.0 * dt).min(self.max_mp);
-
-        if self.input.attack {
-            self.trigger_attack();
+        let st = self.stats();
+        for cd in &mut self.skill_cds {
+            if *cd > 0.0 {
+                *cd = (*cd - dt).max(0.0);
+            }
+        }
+        if self.roll_cd > 0.0 {
+            self.roll_cd = (self.roll_cd - dt).max(0.0);
+        }
+        if self.roll_timer > 0.0 {
+            self.roll_timer = (self.roll_timer - dt).max(0.0);
+        }
+        if self.invuln > 0.0 {
+            self.invuln = (self.invuln - dt).max(0.0);
+        }
+        if self.haste_buff_t > 0.0 {
+            self.haste_buff_t = (self.haste_buff_t - dt).max(0.0);
+        }
+        // Passive MP & ES recharge
+        self.mp = (self.mp + dt * (5.5 + st.max_mp * 0.04)).min(st.max_mp);
+        if self.es_delay > 0.0 {
+            self.es_delay -= dt;
+        } else if self.es < st.max_es {
+            self.es = (self.es + dt * (st.max_es * 0.25 + 6.0)).min(st.max_es);
         }
 
-        // Player movement
+        // Player movement with wall sliding
         let mut mx: f64 = 0.0;
         let mut my: f64 = 0.0;
         if self.input.left { mx -= 1.0; }
@@ -802,618 +1347,770 @@ impl Exile98 {
             my /= len;
             self.fx = mx;
             self.fy = my;
-            if mx < -0.1 { self.facing_left = true; }
-            else if mx > 0.1 { self.facing_left = false; }
+            self.facing_left = mx < -0.05;
         }
-        let spd = if self.roll_timer > 0.0 { self.speed * 2.75 } else { self.speed };
-        let vx = if self.roll_timer > 0.0 && len == 0.0 { self.fx } else { mx };
-        let vy = if self.roll_timer > 0.0 && len == 0.0 { self.fy } else { my };
-        self.px = (self.px + vx * spd * dt).clamp(ARENA_X + 16.0, ARENA_X + ARENA_W - 16.0);
-        self.py = (self.py + vy * spd * dt).clamp(ARENA_Y + 18.0, ARENA_Y + ARENA_H - 16.0);
+        let spd = if self.roll_timer > 0.0 {
+            mx = self.fx;
+            my = self.fy;
+            st.speed * 2.15
+        } else {
+            st.speed
+        };
+        let nx = self.px + mx * spd * dt;
+        let ny = self.py + my * spd * dt;
+        if self.map.is_walkable_world(nx, self.py, 11.0) {
+            self.px = nx;
+        }
+        if self.map.is_walkable_world(self.px, ny, 11.0) {
+            self.py = ny;
+        }
+        self.map.reveal_around(self.px, self.py, 7);
+        self.center_camera();
 
-        // Enemies update
-        let mut new_projs: Vec<EProj> = Vec::new();
-        let mut new_teles: Vec<Telegraph> = Vec::new();
+        if self.input.attack && self.skill_cds[0] <= 0.0 {
+            self.trigger_skill(0);
+        }
+
+        self.update_enemies(dt);
+        self.update_projectiles(dt);
+        self.update_telegraphs(dt);
+        self.update_fx(dt);
+    }
+
+    fn update_enemies(&mut self, dt: f64) {
+        let px = self.px;
+        let py = self.py;
+        let mut pending_tele: Vec<Telegraph> = Vec::new();
+        let mut pending_proj: Vec<EProj> = Vec::new();
         let mut player_dmg = 0.0;
+        let mut burn_kills: Vec<usize> = Vec::new();
+
         for i in 0..self.enemies.len() {
             let e = &mut self.enemies[i];
-            e.hit_flash = (e.hit_flash - dt).max(0.0);
+            if e.hit_flash > 0.0 { e.hit_flash -= dt; }
+            if e.chill_t > 0.0 { e.chill_t -= dt; }
             if e.burn_t > 0.0 {
-                e.burn_t = (e.burn_t - dt).max(0.0);
-                e.hp -= 10.0 * dt;
-            }
-            if e.chill_t > 0.0 {
-                e.chill_t = (e.chill_t - dt).max(0.0);
-            }
-            let slow = if e.chill_t > 0.0 { 0.52 } else { 1.0 };
-            let dx = self.px - e.x;
-            let dy = self.py - e.y;
-            let d = (dx * dx + dy * dy).sqrt().max(1.0);
-            e.facing_left = dx < 0.0;
-
-            if e.kind == EEnemyKind::Cultist && d < 170.0 {
-                // Keep distance & fire
-                if d < 110.0 {
-                    e.x = (e.x - (dx / d) * e.speed * slow * dt).clamp(ARENA_X + e.radius, ARENA_X + ARENA_W - e.radius);
-                    e.y = (e.y - (dy / d) * e.speed * slow * dt).clamp(ARENA_Y + e.radius, ARENA_Y + ARENA_H - e.radius);
+                e.burn_t -= dt;
+                e.hp -= e.max_hp * 0.06 * dt + 4.0 * dt;
+                if e.hp <= 0.0 {
+                    burn_kills.push(i);
+                    continue;
                 }
-            } else {
-                e.x = (e.x + (dx / d) * e.speed * slow * dt).clamp(ARENA_X + e.radius, ARENA_X + ARENA_W - e.radius);
-                e.y = (e.y + (dy / d) * e.speed * slow * dt).clamp(ARENA_Y + e.radius, ARENA_Y + ARENA_H - e.radius);
+            }
+            if e.stunned_t > 0.0 {
+                e.stunned_t -= dt;
+                continue;
+            }
+            // Slowly decay stagger if not hit
+            e.stagger = (e.stagger - dt * 5.0).max(0.0);
+
+            let dx = px - e.x;
+            let dy = py - e.y;
+            let d = (dx * dx + dy * dy).sqrt().max(0.001);
+            if d < 245.0 {
+                e.aggro = true;
+            }
+            if !e.aggro {
+                continue;
+            }
+            if e.tier == EnemyTier::Boss && !e.phase2 && e.hp < e.max_hp * 0.5 {
+                e.phase2 = true;
+                pending_tele.push(Telegraph {
+                    x: px,
+                    y: py,
+                    radius: 82.0,
+                    timer: 0.95,
+                    max_timer: 0.95,
+                    dmg: e.atk * 1.4,
+                    friendly: false,
+                    color: "#ff4757",
+                    stagger: 0.0,
+                });
             }
 
-            e.attack_cd -= dt;
+            let slow = if e.chill_t > 0.0 { 0.55 } else { 1.0 };
+            e.facing_left = dx < 0.0;
+            if e.attack_cd > 0.0 {
+                e.attack_cd -= dt;
+            }
+
+            let desired_range = match e.archetype {
+                EnemyArchetype::Cultist => 140.0,
+                EnemyArchetype::Boss => 95.0,
+                _ => e.radius + 14.0,
+            };
+            if d > desired_range {
+                let nx = e.x + (dx / d) * e.speed * slow * dt;
+                let ny = e.y + (dy / d) * e.speed * slow * dt;
+                if self.map.is_walkable_world(nx, e.y, e.radius * 0.6) {
+                    e.x = nx;
+                }
+                if self.map.is_walkable_world(e.x, ny, e.radius * 0.6) {
+                    e.y = ny;
+                }
+            }
+
             if e.attack_cd <= 0.0 {
-                match e.kind {
-                    EEnemyKind::Cultist => {
-                        e.attack_cd = 2.1;
-                        new_projs.push(EProj {
-                            x: e.x,
-                            y: e.y,
-                            vx: (dx / d) * 155.0,
-                            vy: (dy / d) * 155.0,
+                match e.archetype {
+                    EnemyArchetype::Boss => {
+                        e.attack_cd = if e.phase2 { 1.65 } else { 2.2 };
+                        pending_tele.push(Telegraph {
+                            x: px,
+                            y: py,
+                            radius: if e.phase2 { 76.0 } else { 64.0 },
+                            timer: 0.85,
+                            max_timer: 0.85,
                             dmg: e.atk,
-                            life: 2.8,
                             friendly: false,
-                            is_frost: false,
-                            pierce: 0,
+                            color: "#ff4757",
+                            stagger: 0.0,
                         });
                     }
-                    EEnemyKind::Boss => {
-                        e.attack_cd = 2.4;
-                        // Telegraphed POE2 boss slam at player position!
-                        new_teles.push(Telegraph {
-                            x: self.px,
-                            y: self.py,
-                            radius: 58.0,
-                            timer: 0.95,
-                            max_timer: 0.95,
-                            dmg: e.atk * 1.15,
-                        });
-                        // Plus radial ember burst
-                        for k in 0..8 {
-                            let a = (k as f64) * (std::f64::consts::TAU / 8.0);
-                            new_projs.push(EProj {
+                    EnemyArchetype::Cultist => {
+                        if d < 240.0 {
+                            e.attack_cd = 1.9;
+                            pending_proj.push(EProj {
                                 x: e.x,
                                 y: e.y,
-                                vx: a.cos() * 145.0,
-                                vy: a.sin() * 145.0,
-                                dmg: e.atk * 0.6,
-                                life: 2.6,
+                                vx: (dx / d) * 165.0,
+                                vy: (dy / d) * 165.0,
+                                dmg: e.atk,
+                                stagger: 0.0,
+                                life: 1.9,
                                 friendly: false,
-                                is_frost: false,
+                                color: if e.rare_mod == Some(RareMod::Frostbound) { "#66d9ff" } else { "#ff7a7a" },
+                                radius: 6.0,
                                 pierce: 0,
+                                hit_ids: Vec::new(),
+                                ignite: false,
+                                freeze: false,
+                                leech: 0.0,
+                                crit_bonus: 0.0,
+                                crit_mult_bonus: 0.0,
                             });
                         }
                     }
-                    _ => {}
+                    _ => {
+                        if d <= e.radius + 22.0 {
+                            e.attack_cd = 1.15;
+                            player_dmg += e.atk;
+                        }
+                    }
                 }
             }
+        }
 
-            // Contact damage
-            if d < e.radius + 14.0 && self.invuln <= 0.0 {
-                player_dmg += e.atk;
-                self.invuln = 0.55;
+        for i in burn_kills.into_iter().rev() {
+            if i < self.enemies.len() {
+                let dead = self.enemies.remove(i);
+                self.on_enemy_killed(dead);
             }
         }
-        self.projs.extend(new_projs);
-        self.telegraphs.extend(new_teles);
+        self.telegraphs.extend(pending_tele);
+        self.projs.extend(pending_proj);
+        if player_dmg > 0.0 {
+            self.damage_player(player_dmg);
+        }
+    }
 
-        // Telegraphed slams
-        let mut slam_fx: Vec<(f64, f64)> = Vec::new();
+    fn update_projectiles(&mut self, dt: f64) {
+        let mut i = 0;
+        while i < self.projs.len() {
+            self.projs[i].x += self.projs[i].vx * dt;
+            self.projs[i].y += self.projs[i].vy * dt;
+            self.projs[i].life -= dt;
+            let px = self.projs[i].x;
+            let py = self.projs[i].y;
+            let friendly = self.projs[i].friendly;
+            let remove_wall = !self.map.is_walkable_world(px, py, 2.0);
+            if self.projs[i].life <= 0.0 || remove_wall {
+                self.projs.remove(i);
+                continue;
+            }
+            if friendly {
+                let mut hit_idx: Option<usize> = None;
+                for (ei, e) in self.enemies.iter().enumerate() {
+                    if self.projs[i].hit_ids.contains(&ei) {
+                        continue;
+                    }
+                    let d = ((e.x - px).powi(2) + (e.y - py).powi(2)).sqrt();
+                    if d <= e.radius + self.projs[i].radius {
+                        hit_idx = Some(ei);
+                        break;
+                    }
+                }
+                if let Some(ei) = hit_idx {
+                    let p = self.projs[i].clone();
+                    self.damage_enemy(ei, p.dmg, p.stagger, p.ignite, p.freeze, p.leech, p.crit_bonus, p.crit_mult_bonus);
+                    if self.projs[i].pierce > 0 {
+                        self.projs[i].pierce -= 1;
+                        self.projs[i].hit_ids.push(ei);
+                    } else {
+                        self.projs.remove(i);
+                        continue;
+                    }
+                }
+            } else {
+                let d = ((self.px - px).powi(2) + (self.py - py).powi(2)).sqrt();
+                if d <= 14.0 + self.projs[i].radius {
+                    let dmg = self.projs[i].dmg;
+                    self.projs.remove(i);
+                    self.damage_player(dmg);
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    fn update_telegraphs(&mut self, dt: f64) {
         let mut i = 0;
         while i < self.telegraphs.len() {
             self.telegraphs[i].timer -= dt;
             if self.telegraphs[i].timer <= 0.0 {
                 let t = self.telegraphs.remove(i);
-                let d = ((self.px - t.x).powi(2) + (self.py - t.y).powi(2)).sqrt();
-                if d <= t.radius && self.invuln <= 0.0 {
-                    player_dmg += t.dmg;
-                    self.invuln = 0.6;
+                self.slashes.push(SlashFx {
+                    x: t.x,
+                    y: t.y,
+                    angle: 0.0,
+                    radius: t.radius,
+                    timer: 0.24,
+                    max_timer: 0.24,
+                    color: t.color,
+                    is_ring: true,
+                });
+                if t.friendly {
+                    let st = self.stats();
+                    let dummy = crate::exile_data::EffectiveSkill {
+                        dmg_mult: 1.0,
+                        mp_cost: 0.0,
+                        cooldown: 1.0,
+                        radius: t.radius,
+                        stagger_mult: 1.0,
+                        proj_count: 1,
+                        pierce: 0,
+                        chains: 0,
+                        crit_bonus: 0.0,
+                        crit_mult_bonus: 0.0,
+                        ignite: false,
+                        freeze: false,
+                        leech_hit: 0.0,
+                    };
+                    self.hit_circle(t.x, t.y, t.radius, t.dmg, t.stagger, &dummy, &st);
+                } else {
+                    let d = ((self.px - t.x).powi(2) + (self.py - t.y).powi(2)).sqrt();
+                    if d <= t.radius {
+                        self.damage_player(t.dmg);
+                    }
+                    self.shake = self.shake.max(6.0);
                 }
-                slam_fx.push((t.x, t.y));
-                self.shake = self.shake.max(8.0);
-            } else {
-                i += 1;
+                continue;
             }
+            i += 1;
         }
-        for (sx, sy) in slam_fx {
-            self.emit_particles(sx, sy, "#ff5c33", 18, 130.0);
+    }
+
+    fn update_fx(&mut self, dt: f64) {
+        self.slashes.retain_mut(|s| { s.timer -= dt; s.timer > 0.0 });
+        self.beams.retain_mut(|b| { b.timer -= dt; b.timer > 0.0 });
+        self.particles.retain_mut(|p| {
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.life -= dt;
+            p.life > 0.0
+        });
+        self.floats.retain_mut(|f| {
+            f.y += f.vy * dt;
+            f.life -= dt;
+            f.life > 0.0
+        });
+    }
+
+    fn damage_player(&mut self, raw: f64) {
+        if self.invuln > 0.0 || self.map.kind == ZoneKind::Camp {
+            return;
+        }
+        self.invuln = 0.25;
+        self.es_delay = 2.6;
+        let mut dmg = raw.max(1.0);
+        if self.es > 0.0 {
+            let absorbed = self.es.min(dmg);
+            self.es -= absorbed;
+            dmg -= absorbed;
+        }
+        if dmg > 0.0 {
+            self.hp -= dmg;
+        }
+        self.shake = self.shake.max(5.0);
+        self.spawn_float(self.px, self.py - 28.0, format!("-{:.0}", raw), "#ff5c5c", false);
+
+        if self.hp <= 0.0 {
+            // Softcore PoE2 penalty: respawn at Camp, small XP loss, keep all gear & stash!
+            let penalty = self.next_exp / 10;
+            self.exp = self.exp.saturating_sub(penalty);
+            self.enter_zone(ZoneKind::Camp, self.atlas_tier);
+            self.show_toast("力尽きた… 拠点キャンプへ帰還（装備・倉庫は維持）", "#ff7a7a");
+            self.save_dirty = true;
+        }
+    }
+
+    fn emit_particles(&mut self, x: f64, y: f64, color: &'static str, count: usize, speed: f64) {
+        if self.particles.len() > 160 {
+            return;
+        }
+        for _ in 0..count {
+            let a = randf(&mut self.rng) * std::f64::consts::TAU;
+            let s = (0.3 + randf(&mut self.rng) * 0.7) * speed;
+            let life = 0.2 + randf(&mut self.rng) * 0.25;
+            self.particles.push(Particle {
+                x,
+                y,
+                vx: a.cos() * s,
+                vy: a.sin() * s,
+                color,
+                size: 2.0 + randf(&mut self.rng) * 2.5,
+                life,
+                max_life: life,
+            });
+        }
+    }
+
+    fn spawn_float(&mut self, x: f64, y: f64, text: String, color: &'static str, crit: bool) {
+        if self.floats.len() > 36 {
+            self.floats.remove(0);
+        }
+        self.floats.push(FloatNum {
+            x,
+            y,
+            vy: if crit { -50.0 } else { -36.0 },
+            text,
+            color,
+            life: if crit { 0.85 } else { 0.62 },
+            crit,
+        });
+    }
+
+    // ---------- Key Routing (gameplay + all overlays) ----------
+
+    /// Returns `true` if the outer app should exit EXILE-98 back to the Games Menu.
+    pub fn handle_key(&mut self, key: &str) -> bool {
+        match self.overlay {
+            OverlayMode::ClassSelect => {
+                match key {
+                    "Escape" => return true,
+                    "ArrowLeft" | "a" | "A" => self.class_cursor = (self.class_cursor + 2) % 3,
+                    "ArrowRight" | "d" | "D" => self.class_cursor = (self.class_cursor + 1) % 3,
+                    "1" => self.select_class_and_start(CharClass::Warrior),
+                    "2" => self.select_class_and_start(CharClass::Ranger),
+                    "3" => self.select_class_and_start(CharClass::Sorceress),
+                    "Enter" | " " | "z" | "Z" => {
+                        let c = CharClass::ALL[self.class_cursor];
+                        self.select_class_and_start(c);
+                    }
+                    _ => {}
+                }
+                return false;
+            }
+            OverlayMode::Inventory | OverlayMode::Salvage => {
+                let is_salvage = self.overlay == OverlayMode::Salvage;
+                match key {
+                    "Escape" | "i" | "I" => self.overlay = OverlayMode::None,
+                    "ArrowUp" | "w" | "W" => {
+                        if self.inv_cursor > 0 { self.inv_cursor -= 1; }
+                    }
+                    "ArrowDown" | "s" | "S" => {
+                        if self.inv_cursor + 1 < self.inventory.len() { self.inv_cursor += 1; }
+                    }
+                    "ArrowLeft" | "a" | "A" => self.orb_cursor = (self.orb_cursor + 4) % 5,
+                    "ArrowRight" | "d" | "D" => self.orb_cursor = (self.orb_cursor + 1) % 5,
+                    "Enter" | "e" | "E" => {
+                        if is_salvage {
+                            self.salvage_selected();
+                        } else {
+                            self.equip_selected();
+                        }
+                    }
+                    "c" | "C" => self.craft_selected(),
+                    "x" | "X" | "Delete" | "Backspace" => self.salvage_selected(),
+                    "t" | "T" => self.stash_selected(),
+                    _ => {}
+                }
+                return false;
+            }
+            OverlayMode::Stash => {
+                match key {
+                    "Escape" => self.overlay = OverlayMode::None,
+                    "ArrowUp" | "w" | "W" => {
+                        if self.stash_cursor > 0 { self.stash_cursor -= 1; }
+                    }
+                    "ArrowDown" | "s" | "S" => {
+                        if self.stash_cursor + 1 < self.stash.len() { self.stash_cursor += 1; }
+                    }
+                    "Enter" | "e" | "E" => {
+                        if self.stash_cursor < self.stash.len() && self.inventory.len() < INVENTORY_CAP {
+                            let item = self.stash.remove(self.stash_cursor);
+                            self.show_toast(format!("倉庫から取出: {}", item.name), item.rarity.color());
+                            self.inventory.push(item);
+                            if self.stash_cursor >= self.stash.len() && self.stash_cursor > 0 {
+                                self.stash_cursor -= 1;
+                            }
+                            self.save_dirty = true;
+                        }
+                    }
+                    _ => {}
+                }
+                return false;
+            }
+            OverlayMode::Skills => {
+                match key {
+                    "Escape" | "k" | "K" => self.overlay = OverlayMode::None,
+                    "ArrowUp" | "w" | "W" => self.skill_cursor = (self.skill_cursor + 3) % 4,
+                    "ArrowDown" | "s" | "S" => self.skill_cursor = (self.skill_cursor + 1) % 4,
+                    "ArrowLeft" | "a" | "A" => self.link_cursor = (self.link_cursor + 3) % 4,
+                    "ArrowRight" | "d" | "D" => self.link_cursor = (self.link_cursor + 1) % 4,
+                    "Enter" | " " | "e" | "E" => self.cycle_gem_slot(),
+                    _ => {}
+                }
+                return false;
+            }
+            OverlayMode::Passives => {
+                match key {
+                    "Escape" | "p" | "P" => self.overlay = OverlayMode::None,
+                    "ArrowLeft" | "a" | "A" => self.move_tree_cursor(-1.0, 0.0),
+                    "ArrowRight" | "d" | "D" => self.move_tree_cursor(1.0, 0.0),
+                    "ArrowUp" | "w" | "W" => self.move_tree_cursor(0.0, -1.0),
+                    "ArrowDown" | "s" | "S" => self.move_tree_cursor(0.0, 1.0),
+                    "Enter" | " " | "e" | "E" => self.allocate_selected_node(),
+                    _ => {}
+                }
+                return false;
+            }
+            OverlayMode::Waypoint => {
+                match key {
+                    "Escape" => self.overlay = OverlayMode::None,
+                    "ArrowUp" | "w" | "W" => {
+                        if self.wp_cursor > 0 { self.wp_cursor -= 1; }
+                    }
+                    "ArrowDown" | "s" | "S" => {
+                        if self.wp_cursor + 1 < self.unlocked_zones.len() { self.wp_cursor += 1; }
+                    }
+                    "Enter" | "e" | "E" => {
+                        if let Some(&z) = self.unlocked_zones.get(self.wp_cursor) {
+                            self.enter_zone(z, self.atlas_tier);
+                        }
+                    }
+                    _ => {}
+                }
+                return false;
+            }
+            OverlayMode::AtlasDevice => {
+                match key {
+                    "Escape" => self.overlay = OverlayMode::None,
+                    "ArrowUp" | "w" | "W" => {
+                        if self.atlas_cursor > 0 { self.atlas_cursor -= 1; }
+                    }
+                    "ArrowDown" | "s" | "S" => {
+                        if self.atlas_cursor < 4 { self.atlas_cursor += 1; }
+                    }
+                    "Enter" | "e" | "E" => {
+                        let tier = self.atlas_tier + self.atlas_cursor as u32;
+                        self.enter_zone(ZoneKind::AtlasMap, tier);
+                    }
+                    _ => {}
+                }
+                return false;
+            }
+            OverlayMode::Minimap => {
+                if matches!(key, "Escape" | "Tab") {
+                    self.overlay = OverlayMode::None;
+                }
+                return false;
+            }
+            OverlayMode::None => {}
         }
 
-        if player_dmg > 0.0 {
-            self.hp = (self.hp - player_dmg).max(0.0);
-            self.shake = self.shake.max(5.5);
-            self.spawn_float(self.px, self.py - 26.0, format!("-{player_dmg:.0}"), "#ff4d4d", false);
-            if self.hp <= 0.0 {
-                self.game_over = true;
-                self.show_toast("倒れた... R / ENTER で再挑戦", "#ff4d4d");
+        // Gameplay controls
+        match key {
+            "Escape" => return true,
+            "ArrowUp" | "w" | "W" => self.input.up = true,
+            "ArrowDown" | "s" | "S" => self.input.down = true,
+            "ArrowLeft" | "a" | "A" => self.input.left = true,
+            "ArrowRight" | "d" | "D" => self.input.right = true,
+            " " | "z" | "Z" => {
+                self.input.attack = true;
+                self.trigger_skill(0);
+            }
+            "c" | "C" => self.trigger_skill(1),
+            "v" | "V" => self.trigger_skill(2),
+            "f" | "F" => self.trigger_skill(3),
+            "Shift" | "x" | "X" => self.trigger_roll(),
+            "1" => self.use_life_flask(),
+            "2" => self.use_mana_flask(),
+            "3" => self.use_speed_flask(),
+            "e" | "E" => self.interact(),
+            "i" | "I" => { self.input = Default::default(); self.inv_cursor = self.inv_cursor.min(self.inventory.len().saturating_sub(1)); self.overlay = OverlayMode::Inventory; }
+            "k" | "K" => { self.input = Default::default(); self.overlay = OverlayMode::Skills; }
+            "p" | "P" => { self.input = Default::default(); self.overlay = OverlayMode::Passives; }
+            "Tab" => { self.input = Default::default(); self.overlay = OverlayMode::Minimap; }
+            "m" | "M" => { self.input = Default::default(); self.overlay = OverlayMode::Waypoint; }
+            "r" | "R" => self.enter_zone(ZoneKind::Camp, self.atlas_tier),
+            _ => {}
+        }
+        false
+    }
+
+    pub fn select_class_and_start(&mut self, class: CharClass) {
+        let best = self.best_atlas_tier;
+        *self = Self::build_fresh(class, self.rng.wrapping_add(77), best);
+        self.save_dirty = true;
+    }
+
+    pub fn equip_selected(&mut self) {
+        if self.inv_cursor >= self.inventory.len() {
+            return;
+        }
+        let item = self.inventory.remove(self.inv_cursor);
+        let idx = slot_index(item.slot);
+        let old = self.equipped[idx].replace(item);
+        if let Some(prev) = old {
+            self.inventory.push(prev);
+        }
+        if self.inv_cursor >= self.inventory.len() && self.inv_cursor > 0 {
+            self.inv_cursor -= 1;
+        }
+        let st = self.stats();
+        self.hp = self.hp.min(st.max_hp);
+        self.es = self.es.min(st.max_es);
+        self.show_toast("装備を変更しました", "#7bed9f");
+        self.save_dirty = true;
+    }
+
+    pub fn salvage_selected(&mut self) {
+        if self.inv_cursor >= self.inventory.len() {
+            return;
+        }
+        let item = self.inventory.remove(self.inv_cursor);
+        let reward = salvage_reward(item.rarity);
+        self.orbs.add(reward, 1);
+        if self.inv_cursor >= self.inventory.len() && self.inv_cursor > 0 {
+            self.inv_cursor -= 1;
+        }
+        self.show_toast(format!("分解完了: {}の宝珠 +1", reward.label()), reward.color());
+        self.save_dirty = true;
+    }
+
+    pub fn stash_selected(&mut self) {
+        if self.inv_cursor >= self.inventory.len() || self.stash.len() >= STASH_CAP {
+            return;
+        }
+        let item = self.inventory.remove(self.inv_cursor);
+        self.show_toast(format!("倉庫へ預けました: {}", item.name), "#ffdf5c");
+        self.stash.push(item);
+        if self.inv_cursor >= self.inventory.len() && self.inv_cursor > 0 {
+            self.inv_cursor -= 1;
+        }
+        self.save_dirty = true;
+    }
+
+    pub fn craft_selected(&mut self) {
+        if self.inv_cursor >= self.inventory.len() {
+            return;
+        }
+        let orb = OrbKind::ALL[self.orb_cursor];
+        let res = apply_orb(&mut self.inventory[self.inv_cursor], orb, &mut self.orbs, &mut self.rng);
+        match res {
+            Ok(msg) => {
+                self.show_toast(msg, orb.color());
+                self.save_dirty = true;
+            }
+            Err(err) => self.show_toast(err, "#ff7a7a"),
+        }
+    }
+
+    pub fn cycle_gem_slot(&mut self) {
+        if self.link_cursor == 0 {
+            if self.unlocked_skills.is_empty() {
                 return;
             }
-        }
-
-        // Projectiles
-        let mut proj_hits: Vec<(f64, f64, bool)> = Vec::new();
-        let mut pi = 0;
-        while pi < self.projs.len() {
-            let mut remove = false;
-            {
-                let p = &mut self.projs[pi];
-                p.x += p.vx * dt;
-                p.y += p.vy * dt;
-                p.life -= dt;
-                if p.life <= 0.0
-                    || p.x < ARENA_X
-                    || p.x > ARENA_X + ARENA_W
-                    || p.y < ARENA_Y
-                    || p.y > ARENA_Y + ARENA_H
-                {
-                    remove = true;
-                } else if p.friendly {
-                    for e in &mut self.enemies {
-                        let d = ((e.x - p.x).powi(2) + (e.y - p.y).powi(2)).sqrt();
-                        if d < e.radius + 7.0 {
-                            e.hp -= p.dmg;
-                            e.hit_flash = 0.09;
-                            if p.is_frost { e.chill_t = 3.5; }
-                            else if self.has_ignite { e.burn_t = 3.0; }
-                            proj_hits.push((p.x, p.y, p.is_frost));
-                            if p.pierce > 0 {
-                                p.pierce -= 1;
-                            } else {
-                                remove = true;
-                                break;
-                            }
-                        }
-                    }
-                } else {
-                    let d = ((self.px - p.x).powi(2) + (self.py - p.y).powi(2)).sqrt();
-                    if d < 14.0 && self.invuln <= 0.0 {
-                        self.hp = (self.hp - p.dmg).max(0.0);
-                        self.invuln = 0.5;
-                        self.shake = self.shake.max(4.5);
-                        remove = true;
-                        if self.hp <= 0.0 {
-                            self.game_over = true;
-                            self.show_toast("倒れた... R / ENTER で再挑戦", "#ff4d4d");
-                        }
+            let cur = self.skills[self.skill_cursor].skill;
+            let pos = self.unlocked_skills.iter().position(|s| *s == cur).unwrap_or(0);
+            let next = self.unlocked_skills[(pos + 1) % self.unlocked_skills.len()];
+            self.skills[self.skill_cursor].skill = next;
+            self.show_toast(format!("スキル変更: {}", next.jp()), next.color());
+        } else {
+            let si = self.link_cursor - 1;
+            let cur = self.skills[self.skill_cursor].supports[si];
+            let next = match cur {
+                None => self.unlocked_supports.first().copied(),
+                Some(s) => {
+                    let pos = self.unlocked_supports.iter().position(|x| *x == s).unwrap_or(0);
+                    if pos + 1 >= self.unlocked_supports.len() {
+                        None
+                    } else {
+                        Some(self.unlocked_supports[pos + 1])
                     }
                 }
-            }
-            if remove {
-                self.projs.remove(pi);
-            } else {
-                pi += 1;
-            }
+            };
+            self.skills[self.skill_cursor].supports[si] = next;
+            self.show_toast(
+                next.map(|s| format!("サポート接続: {}", s.short())).unwrap_or_else(|| "サポート解除".into()),
+                "#7bed9f",
+            );
         }
-        for (hx, hy, is_frost) in proj_hits {
-            self.emit_particles(hx, hy, if is_frost { "#70d6ff" } else { "#ff9d2e" }, 6, 85.0);
-        }
+        self.save_dirty = true;
+    }
 
-        // Remove dead enemies & drop loot / flask charges / exp
-        let mut dead_info: Vec<(f64, f64, bool)> = Vec::new();
-        self.enemies.retain(|e| {
-            if e.hp <= 0.0 {
-                dead_info.push((e.x, e.y, e.kind == EEnemyKind::Boss));
-                false
-            } else {
-                true
+    fn move_tree_cursor(&mut self, dx: f64, dy: f64) {
+        let cur = &PASSIVE_NODES[self.tree_cursor];
+        let mut best: Option<(usize, f64)> = None;
+        for n in &PASSIVE_NODES {
+            if n.id == cur.id {
+                continue;
             }
-        });
-        for (dx, dy, is_boss) in dead_info {
-            self.kills += 1;
-            self.score += if is_boss { 500 } else { 40 };
-            self.emit_particles(dx, dy, if is_boss { "#ff9d2e" } else { "#b82929" }, if is_boss { 24 } else { 10 }, 115.0);
-            // Refill flasks every 4 kills (or on boss)
-            if is_boss || self.kills % 4 == 0 {
-                self.life_flask = (self.life_flask + 1).min(self.life_flask_max);
-                self.mana_flask = (self.mana_flask + 1).min(self.mana_flask_max);
+            let vx = n.x - cur.x;
+            let vy = n.y - cur.y;
+            let dot = vx * dx + vy * dy;
+            if dot <= 10.0 {
+                continue;
             }
-            // Drop loot
-            if is_boss || (self.next_rand() % 100) < 30 {
-                let item = self.roll_loot(is_boss);
-                self.loot.push(GroundLoot { x: dx, y: dy, item, life: 22.0 });
+            let dist = (vx * vx + vy * vy).sqrt();
+            let score = dist - dot * 0.35;
+            if best.map(|(_, bs)| score < bs).unwrap_or(true) {
+                best = Some((n.id, score));
             }
-            self.gain_exp(if is_boss { 65 } else { 14 });
         }
-
-        // Ground loot timeout
-        for gl in &mut self.loot {
-            gl.life -= dt;
-        }
-        self.loot.retain(|gl| gl.life > 0.0);
-
-        // Particles & floats
-        for pt in &mut self.particles {
-            pt.x += pt.vx * dt;
-            pt.y += pt.vy * dt;
-            pt.vx *= 0.94;
-            pt.vy *= 0.94;
-            pt.life -= dt;
-        }
-        self.particles.retain(|pt| pt.life > 0.0);
-
-        for fl in &mut self.floats {
-            fl.y += fl.vy * dt;
-            fl.life -= dt;
-        }
-        self.floats.retain(|fl| fl.life > 0.0);
-
-        // Next wave
-        if self.enemies.is_empty() && !self.game_over {
-            self.spawn_wave(self.wave + 1);
+        if let Some((nid, _)) = best {
+            self.tree_cursor = nid;
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub fn draw(&self, ctx: &web_sys::CanvasRenderingContext2d, sprites: &crate::sprites::SpriteBank) {
-        let sx = if self.shake > 0.1 { (self.time * 97.0).sin() * self.shake } else { 0.0 };
-        let sy = if self.shake > 0.1 { (self.time * 113.0).cos() * self.shake } else { 0.0 };
-
-        ctx.save();
-        ctx.set_fill_style_str("#070609");
-        ctx.fill_rect(0.0, 0.0, W, H);
-        let _ = ctx.translate(sx, sy);
-
-        // Grim ruined cathedral floor
-        ctx.set_fill_style_str("#141218");
-        ctx.fill_rect(ARENA_X, ARENA_Y, ARENA_W, ARENA_H);
-        ctx.set_stroke_style_str("#211e28");
-        let mut gx = ARENA_X;
-        while gx <= ARENA_X + ARENA_W {
-            ctx.begin_path();
-            ctx.move_to(gx, ARENA_Y);
-            ctx.line_to(gx, ARENA_Y + ARENA_H);
-            ctx.stroke();
-            gx += 30.0;
+    pub fn allocate_selected_node(&mut self) {
+        if self.passive_points == 0 {
+            self.show_toast("パッシブポイントが不足しています", "#ff7a7a");
+            return;
         }
-        let mut gy = ARENA_Y;
-        while gy <= ARENA_Y + ARENA_H {
-            ctx.begin_path();
-            ctx.move_to(ARENA_X, gy);
-            ctx.line_to(ARENA_X + ARENA_W, gy);
-            ctx.stroke();
-            gy += 30.0;
+        if !can_allocate_node(&self.allocated_nodes, self.tree_cursor) {
+            self.show_toast("取得済みノードに隣接するノードのみ選択できます", "#ffdf5c");
+            return;
         }
+        self.passive_points -= 1;
+        self.allocated_nodes.push(self.tree_cursor);
+        let n = &PASSIVE_NODES[self.tree_cursor];
+        self.show_toast(format!("取得: {} ({})", n.name, n.desc), "#7bed9f");
+        self.save_dirty = true;
+    }
 
-        // Flickering torchlight pools in 4 corners (warm POE2 dungeon lighting)
-        let flicker = 0.92 + (self.time * 7.5).sin() * 0.08;
-        let corners = [
-            (ARENA_X + 20.0, ARENA_Y + 20.0),
-            (ARENA_X + ARENA_W - 20.0, ARENA_Y + 20.0),
-            (ARENA_X + 20.0, ARENA_Y + ARENA_H - 20.0),
-            (ARENA_X + ARENA_W - 20.0, ARENA_Y + ARENA_H - 20.0),
-        ];
-        for (tx, ty) in corners {
-            ctx.set_fill_style_str("rgba(255, 130, 40, 0.08)");
-            ctx.begin_path();
-            let _ = ctx.arc(tx, ty, 82.0 * flicker, 0.0, std::f64::consts::TAU);
-            ctx.fill();
-            ctx.set_fill_style_str("rgba(255, 180, 70, 0.14)");
-            ctx.begin_path();
-            let _ = ctx.arc(tx, ty, 32.0 * flicker, 0.0, std::f64::consts::TAU);
-            ctx.fill();
-            ctx.set_fill_style_str("#ff9d2e");
-            ctx.fill_rect(tx - 3.0, ty - 3.0, 6.0, 6.0);
-        }
-
-        ctx.set_stroke_style_str("#5a2d28");
-        ctx.stroke_rect(ARENA_X, ARENA_Y, ARENA_W, ARENA_H);
-
-        // Telegraphed boss slams
-        for t in &self.telegraphs {
-            let p = 1.0 - (t.timer / t.max_timer).clamp(0.0, 1.0);
-            ctx.set_fill_style_str("rgba(220, 40, 20, 0.18)");
-            ctx.begin_path();
-            let _ = ctx.arc(t.x, t.y, t.radius, 0.0, std::f64::consts::TAU);
-            ctx.fill();
-            ctx.set_stroke_style_str("#ff4d2e");
-            ctx.set_line_width(2.0);
-            ctx.begin_path();
-            let _ = ctx.arc(t.x, t.y, t.radius, 0.0, std::f64::consts::TAU);
-            ctx.stroke();
-            ctx.set_fill_style_str("rgba(255, 90, 40, 0.32)");
-            ctx.begin_path();
-            let _ = ctx.arc(t.x, t.y, t.radius * p, 0.0, std::f64::consts::TAU);
-            ctx.fill();
-            ctx.set_line_width(1.0);
-        }
-
-        // Ground loot w/ glowing POE2 loot beams
-        ctx.set_font("bold 10px monospace");
+    pub fn nearby_prompt(&self) -> Option<String> {
         for gl in &self.loot {
-            let col = gl.item.rarity.color();
-            ctx.set_fill_style_str(col);
-            if gl.item.rarity != Rarity::Normal {
-                ctx.set_global_alpha(0.28);
-                ctx.fill_rect(gl.x - 2.0, gl.y - 46.0, 4.0, 46.0);
-                ctx.set_global_alpha(1.0);
-            }
-            ctx.fill_rect(gl.x - 5.0, gl.y - 4.0, 10.0, 8.0);
-            ctx.set_fill_style_str("rgba(10,8,12,0.85)");
-            ctx.fill_rect(gl.x - 38.0, gl.y - 22.0, 76.0, 13.0);
-            ctx.set_stroke_style_str(col);
-            ctx.stroke_rect(gl.x - 38.0, gl.y - 22.0, 76.0, 13.0);
-            ctx.set_fill_style_str(col);
-            let _ = ctx.fill_text(gl.item.name, gl.x - 34.0, gl.y - 12.0);
-        }
-
-        // Sort enemies by Y for depth!
-        let mut order: Vec<usize> = (0..self.enemies.len()).collect();
-        order.sort_by(|&a, &b| self.enemies[a].y.total_cmp(&self.enemies[b].y));
-
-        for idx in order {
-            let e = &self.enemies[idx];
-            ctx.set_fill_style_str("rgba(0,0,0,0.5)");
-            ctx.begin_path();
-            let _ = ctx.ellipse(e.x, e.y + e.radius * 0.72, e.radius * 1.15, e.radius * 0.42, 0.0, 0.0, std::f64::consts::TAU);
-            ctx.fill();
-
-            let (img, sz) = match e.kind {
-                EEnemyKind::Blight => (&sprites.arpg_slime, 44.0),
-                EEnemyKind::Knight => (&sprites.arpg_knight, 54.0),
-                EEnemyKind::Cultist => (&sprites.arpg_mage, 54.0),
-                EEnemyKind::Boss => (&sprites.arpg_boss, 96.0),
-            };
-            ctx.save();
-            let _ = ctx.translate(e.x, e.y + e.radius * 0.9);
-            if e.facing_left {
-                let _ = ctx.scale(-1.0, 1.0);
-            }
-            let drew = crate::sprites::SpriteBank::draw_sprite(ctx, img, 0.0, 0.0, sz, sz, false);
-            ctx.restore();
-            if !drew {
-                ctx.set_fill_style_str("#9e3030");
-                ctx.fill_rect(e.x - e.radius, e.y - e.radius, e.radius * 2.0, e.radius * 2.0);
-            }
-            if e.hit_flash > 0.0 {
-                ctx.set_stroke_style_str("#fff2cc");
-                ctx.set_line_width(2.0);
-                ctx.begin_path();
-                let _ = ctx.arc(e.x, e.y - 4.0, e.radius * 1.05, 0.0, std::f64::consts::TAU);
-                ctx.stroke();
-                ctx.set_line_width(1.0);
-            }
-            if e.chill_t > 0.0 {
-                ctx.set_stroke_style_str("#70d6ff");
-                ctx.stroke_rect(e.x - e.radius, e.y - e.radius, e.radius * 2.0, e.radius * 2.0);
-            } else if e.burn_t > 0.0 {
-                ctx.set_stroke_style_str("#ff7b29");
-                ctx.stroke_rect(e.x - e.radius, e.y - e.radius, e.radius * 2.0, e.radius * 2.0);
-            }
-
-            let ratio = (e.hp / e.max_hp.max(1.0)).clamp(0.0, 1.0);
-            let bw = (e.radius * 2.3).max(28.0);
-            let by = e.y - sz * 0.78;
-            ctx.set_fill_style_str("#1a0c0c");
-            ctx.fill_rect(e.x - bw * 0.5, by, bw, 4.0);
-            ctx.set_fill_style_str(if e.kind == EEnemyKind::Boss { "#ff4d2e" } else { "#c92a2a" });
-            ctx.fill_rect(e.x - bw * 0.5, by, bw * ratio, 4.0);
-        }
-
-        // Player slash arc
-        if self.slash_timer > 0.0 {
-            let ax = self.px + self.fx * 32.0;
-            let ay = self.py + self.fy * 32.0;
-            let ang = self.fy.atan2(self.fx);
-            ctx.set_stroke_style_str(if self.has_ignite { "#ff9d2e" } else { "#ffd27f" });
-            ctx.set_line_width(5.0);
-            ctx.begin_path();
-            let _ = ctx.arc(ax, ay, 30.0 * self.nova_amp, ang - 1.25, ang + 1.25);
-            ctx.stroke();
-            ctx.set_line_width(1.0);
-        }
-
-        // Player shadow + sprite
-        ctx.set_fill_style_str("rgba(0,0,0,0.55)");
-        ctx.begin_path();
-        let _ = ctx.ellipse(self.px, self.py + 12.0, 16.0, 6.0, 0.0, 0.0, std::f64::consts::TAU);
-        ctx.fill();
-
-        let skip_blink = self.invuln > 0.0 && ((self.invuln * 20.0) as i32 % 2 == 0);
-        if !skip_blink {
-            ctx.save();
-            let _ = ctx.translate(self.px, self.py + 15.0);
-            if self.facing_left {
-                let _ = ctx.scale(-1.0, 1.0);
-            }
-            let _ = crate::sprites::SpriteBank::draw_sprite(ctx, &sprites.arpg_hero, 0.0, 0.0, 52.0, 52.0, false);
-            ctx.restore();
-        }
-        if self.roll_timer > 0.0 {
-            ctx.set_stroke_style_str("#e6c27a");
-            ctx.set_line_width(2.0);
-            ctx.begin_path();
-            let _ = ctx.arc(self.px, self.py - 4.0, 22.0, 0.0, std::f64::consts::TAU);
-            ctx.stroke();
-            ctx.set_line_width(1.0);
-        }
-
-        // Projectiles
-        for p in &self.projs {
-            let col = if p.friendly {
-                if p.is_frost { "#70d6ff" } else { "#ff9d2e" }
-            } else {
-                "#d94dff"
-            };
-            ctx.set_fill_style_str(col);
-            ctx.begin_path();
-            let _ = ctx.arc(p.x, p.y, if p.friendly { 5.0 } else { 4.2 }, 0.0, std::f64::consts::TAU);
-            ctx.fill();
-        }
-
-        // Particles
-        for pt in &self.particles {
-            ctx.set_global_alpha((pt.life / pt.max_life).clamp(0.0, 1.0));
-            ctx.set_fill_style_str(pt.color);
-            ctx.fill_rect(pt.x - pt.size * 0.5, pt.y - pt.size * 0.5, pt.size, pt.size);
-        }
-        ctx.set_global_alpha(1.0);
-
-        // Floating damage numbers
-        for fl in &self.floats {
-            ctx.set_font(if fl.crit { "bold 14px monospace" } else { "bold 11px monospace" });
-            ctx.set_fill_style_str(fl.color);
-            let _ = ctx.fill_text(&fl.text, fl.x - 10.0, fl.y);
-        }
-
-        ctx.restore();
-
-        // Top bar (no shake)
-        ctx.set_fill_style_str("#121015");
-        ctx.fill_rect(0.0, 0.0, W, 42.0);
-        ctx.set_stroke_style_str("#6e3a28");
-        ctx.stroke_rect(1.0, 1.0, W - 2.0, 40.0);
-        ctx.set_font("bold 12px monospace");
-        ctx.set_fill_style_str("#e6c27a");
-        let _ = ctx.fill_text(&format!("EXILE-98  ACT-I  WAVE:{} (BEST:{})", self.wave, self.best_wave), 12.0, 17.0);
-        ctx.set_fill_style_str("#d4d0c8");
-        let _ = ctx.fill_text(&format!("LV:{}  SCORE:{}  ATK:{:.0}  CRIT:{:.0}%", self.level, self.score, self.total_atk(), self.total_crit() * 100.0), 12.0, 34.0);
-        ctx.set_fill_style_str("#9a928a");
-        let _ = ctx.fill_text(&format!("敵:{}  KILL:{}", self.enemies.len(), self.kills), 495.0, 17.0);
-        if self.toast_timer > 0.0 {
-            ctx.set_fill_style_str(self.toast_color);
-            let _ = ctx.fill_text(&self.toast, 280.0, 34.0);
-        }
-
-        // Bottom POE2-style HUD bar (orbs + flasks + skills)
-        ctx.set_fill_style_str("#0f0d12");
-        ctx.fill_rect(0.0, 350.0, W, 50.0);
-        ctx.set_stroke_style_str("#6e3a28");
-        ctx.stroke_rect(1.0, 351.0, W - 2.0, 48.0);
-
-        // Life Orb
-        let hp_r = (self.hp / self.max_hp.max(1.0)).clamp(0.0, 1.0);
-        ctx.set_fill_style_str("#210d10");
-        ctx.begin_path();
-        let _ = ctx.arc(36.0, 375.0, 20.0, 0.0, std::f64::consts::TAU);
-        ctx.fill();
-        ctx.set_fill_style_str("#b82929");
-        ctx.begin_path();
-        let _ = ctx.arc(36.0, 375.0, 19.0 * hp_r.sqrt(), 0.0, std::f64::consts::TAU);
-        ctx.fill();
-        ctx.set_stroke_style_str("#8a5a3a");
-        ctx.stroke();
-        ctx.set_font("bold 10px monospace");
-        ctx.set_fill_style_str("#ffffff");
-        let _ = ctx.fill_text(&format!("{:.0}", self.hp), 24.0, 378.0);
-
-        // Mana Orb
-        let mp_r = (self.mp / self.max_mp.max(1.0)).clamp(0.0, 1.0);
-        ctx.set_fill_style_str("#0d1524");
-        ctx.begin_path();
-        let _ = ctx.arc(604.0, 375.0, 20.0, 0.0, std::f64::consts::TAU);
-        ctx.fill();
-        ctx.set_fill_style_str("#2d6cdf");
-        ctx.begin_path();
-        let _ = ctx.arc(604.0, 375.0, 19.0 * mp_r.sqrt(), 0.0, std::f64::consts::TAU);
-        ctx.fill();
-        ctx.set_stroke_style_str("#8a5a3a");
-        ctx.stroke();
-        ctx.set_fill_style_str("#ffffff");
-        let _ = ctx.fill_text(&format!("{:.0}", self.mp), 594.0, 378.0);
-
-        // Skill & Flask bar
-        ctx.set_fill_style_str("#e6c27a");
-        let _ = ctx.fill_text("[Z]斬撃  [X]回避  [C]炎弾  [V]氷波  [E]装備", 80.0, 370.0);
-        ctx.set_fill_style_str("#d9534f");
-        let _ = ctx.fill_text(&format!("[1]HP瓶:{}/{}", self.life_flask, self.life_flask_max), 80.0, 388.0);
-        ctx.set_fill_style_str("#5bc0de");
-        let _ = ctx.fill_text(&format!("[2]MP瓶:{}/{}", self.mana_flask, self.mana_flask_max), 190.0, 388.0);
-        // EXP bar
-        ctx.set_fill_style_str("#222");
-        ctx.fill_rect(310.0, 380.0, 250.0, 6.0);
-        ctx.set_fill_style_str("#e6c27a");
-        ctx.fill_rect(310.0, 380.0, 250.0 * (self.exp as f64 / self.next_exp.max(1) as f64).clamp(0.0, 1.0), 6.0);
-        ctx.set_fill_style_str("#b5ada4");
-        let _ = ctx.fill_text("EXP", 310.0, 375.0);
-
-        // Level-up 3-choice Support Gem overlay
-        if !self.perk_choices.is_empty() {
-            ctx.set_fill_style_str("rgba(8,6,10,0.88)");
-            ctx.fill_rect(90.0, 96.0, 460.0, 190.0);
-            ctx.set_stroke_style_str("#e6c27a");
-            ctx.stroke_rect(92.0, 98.0, 456.0, 186.0);
-            ctx.set_font("bold 15px monospace");
-            ctx.set_fill_style_str("#ffd24d");
-            let _ = ctx.fill_text(&format!("LEVEL {} — サポート強化を選択 (1 / 2 / 3)", self.level), 130.0, 128.0);
-            for (i, perk) in self.perk_choices.iter().enumerate() {
-                let (name, desc) = perk.label();
-                let y = 162.0 + i as f64 * 36.0;
-                ctx.set_fill_style_str("#211a14");
-                ctx.fill_rect(120.0, y - 18.0, 400.0, 28.0);
-                ctx.set_stroke_style_str("#8a5a3a");
-                ctx.stroke_rect(120.0, y - 18.0, 400.0, 28.0);
-                ctx.set_font("bold 13px monospace");
-                ctx.set_fill_style_str("#e6c27a");
-                let _ = ctx.fill_text(&format!("[{}] {}  —  {}", i + 1, name, desc), 134.0, y);
+            if ((gl.x - self.px).powi(2) + (gl.y - self.py).powi(2)).sqrt() < 52.0 {
+                let name = gl.item.as_ref().map(|i| i.name.as_str())
+                    .or_else(|| gl.orb.map(|o| o.label()))
+                    .or_else(|| gl.gem.map(|g| g.short()))
+                    .or_else(|| gl.skill_gem.map(|s| s.jp()))
+                    .unwrap_or("ITEM");
+                return Some(format!("[E] 拾う: {name}"));
             }
         }
-
-        // Game Over overlay
-        if self.game_over {
-            ctx.set_fill_style_str("rgba(10,0,0,0.75)");
-            ctx.fill_rect(150.0, 130.0, 340.0, 110.0);
-            ctx.set_stroke_style_str("#ff4d2e");
-            ctx.stroke_rect(152.0, 132.0, 336.0, 106.0);
-            ctx.set_font("bold 22px monospace");
-            ctx.set_fill_style_str("#ff4d2e");
-            let _ = ctx.fill_text("YOU HAVE FALLEN", 216.0, 174.0);
-            ctx.set_font("bold 13px monospace");
-            ctx.set_fill_style_str("#f0e6d2");
-            let _ = ctx.fill_text(&format!("WAVE {} / SCORE {} — [R/ENTER] 再挑戦", self.wave, self.score), 178.0, 212.0);
+        for c in &self.map.chests {
+            if !c.opened && ((c.x - self.px).powi(2) + (c.y - self.py).powi(2)).sqrt() < 52.0 {
+                return Some(format!("[E] {}宝箱を開ける", if c.rare { "希少な" } else { "" }));
+            }
         }
+        for f in &self.map.facilities {
+            if ((f.x - self.px).powi(2) + (f.y - self.py).powi(2)).sqrt() < 58.0 {
+                return Some(format!("[E] {}", f.kind.label()));
+            }
+        }
+        None
     }
 }
+
+// ---------- Unit Tests ----------
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exile_data::Rarity;
+    use crate::exile_world::is_map_connected;
 
     #[test]
-    fn loot_roll_and_equip_boost_stats() {
-        let mut g = Exile98::new(42, 1);
-        let item = g.roll_loot(true);
-        assert!(matches!(item.rarity, Rarity::Rare | Rarity::Unique));
-        let before = g.total_atk() + g.max_hp;
-        g.loot.push(GroundLoot { x: g.px, y: g.py, item, life: 10.0 });
-        assert!(g.try_pickup_loot());
-        let after = g.total_atk() + g.max_hp;
-        assert!(after > before);
+    fn zone_maps_are_fully_connected() {
+        for z in ZoneKind::COMBAT_ZONES {
+            let map = generate_zone(z, 12345, 1);
+            assert!(is_map_connected(&map), "Zone {:?} must be connected", z);
+            assert!(!map.spawns.is_empty());
+        }
     }
 
     #[test]
-    fn flasks_restore_hp_and_mp() {
-        let mut g = Exile98::new(7, 1);
-        g.hp = 50.0;
-        g.mp = 20.0;
-        g.use_life_flask();
-        g.use_mana_flask();
-        assert!(g.hp > 50.0);
-        assert!(g.mp > 20.0);
-        assert_eq!(g.life_flask, 2);
-        assert_eq!(g.mana_flask, 2);
+    fn crafting_orbs_upgrade_and_reroll() {
+        let mut rng = 42u32;
+        let mut id = 1u32;
+        let mut wallet = OrbWallet { transmutation: 1, augmentation: 1, alchemy: 1, chaos: 1, exalted: 1 };
+        let mut item = LootItem {
+            id: 1,
+            name: "鉄の大剣".into(),
+            slot: Slot::Weapon,
+            rarity: Rarity::Normal,
+            level: 3,
+            base_atk: 12.0,
+            base_hp: 0.0,
+            base_es: 0.0,
+            base_speed: 0.0,
+            affixes: vec![],
+            unique_note: None,
+        };
+        assert!(apply_orb(&mut item, OrbKind::Transmutation, &mut wallet, &mut rng).is_ok());
+        assert_eq!(item.rarity, Rarity::Magic);
+        assert_eq!(item.affixes.len(), 1);
+        assert!(apply_orb(&mut item, OrbKind::Augmentation, &mut wallet, &mut rng).is_ok());
+        assert_eq!(item.affixes.len(), 2);
+
+        let mut item2 = roll_item(&mut rng, &mut id, 5, 0.0, false);
+        item2.rarity = Rarity::Rare;
+        item2.affixes.clear();
+        assert!(apply_orb(&mut item2, OrbKind::Chaos, &mut wallet, &mut rng).is_ok());
+        assert!(item2.affixes.len() >= 3);
+        let prev = item2.affixes.len();
+        assert!(apply_orb(&mut item2, OrbKind::Exalted, &mut wallet, &mut rng).is_ok());
+        assert_eq!(item2.affixes.len(), prev + 1);
     }
 
     #[test]
-    fn level_up_offers_3_support_perks_and_applies() {
-        let mut g = Exile98::new(99, 1);
-        g.gain_exp(100);
-        assert_eq!(g.level, 2);
-        assert_eq!(g.perk_choices.len(), 3);
-        g.choose_perk(0);
-        assert!(g.perk_choices.is_empty());
+    fn passive_tree_enforces_adjacency() {
+        let mut g = Exile98::build_fresh(CharClass::Warrior, 7, 1);
+        assert!(!can_allocate_node(&g.allocated_nodes, 35)); // far node denied
+        assert!(can_allocate_node(&g.allocated_nodes, 2)); // adjacent to node 1
+        g.tree_cursor = 2;
+        g.allocate_selected_node();
+        assert!(g.allocated_nodes.contains(&2));
+        assert_eq!(g.passive_points, 0);
     }
 
     #[test]
-    fn wave_3_spawns_boss_and_step_runs_cleanly() {
-        let mut g = Exile98::new(123, 1);
-        g.enemies.clear();
-        g.spawn_wave(3);
-        assert!(g.enemies.iter().any(|e| e.kind == EEnemyKind::Boss));
-        g.input.right = true;
-        g.trigger_frostwave();
-        g.step(0.016);
-        assert!(!g.projs.is_empty());
+    fn save_roundtrip_preserves_progress() {
+        let mut g = Exile98::build_fresh(CharClass::Sorceress, 99, 3);
+        g.level = 7;
+        g.kills = 42;
+        g.orbs.add(OrbKind::Chaos, 5);
+        let json = g.export_save_json();
+        let mut loaded = Exile98::new(1, 1);
+        assert!(loaded.load_from_json(&json));
+        assert_eq!(loaded.class, CharClass::Sorceress);
+        assert_eq!(loaded.level, 7);
+        assert_eq!(loaded.kills, 42);
+        assert_eq!(loaded.orbs.chaos, g.orbs.chaos);
+    }
+
+    #[test]
+    fn skill_support_links_modify_effective_stats() {
+        let slot = SkillSlot {
+            skill: SkillGem::Fireball,
+            supports: [Some(SupportGem::MultiProj), Some(SupportGem::IncAoE), Some(SupportGem::StaggerUp)],
+        };
+        let eff = calc_skill_stats(&slot);
+        assert_eq!(eff.proj_count, 3);
+        assert!(eff.radius > 50.0);
+        assert!(eff.stagger_mult > 1.5);
     }
 }

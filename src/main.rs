@@ -5,6 +5,9 @@ mod bbs_long_seed;
 mod bbs_personas;
 mod client;
 mod exile_98;
+mod exile_data;
+mod exile_render;
+mod exile_world;
 mod rogue_classic;
 mod rogue_neo;
 mod screen;
@@ -63,6 +66,7 @@ mod app {
     const ROGUE_NEO_BEST_STORAGE: &str = "rogue_neo_best_floor";
     const ACTION_98_BEST_STORAGE: &str = "action_98_best_wave";
     const EXILE_98_BEST_STORAGE: &str = "exile_98_best_wave";
+    const EXILE_SAVE_KEY: &str = "exile_98_v2_save";
     const SUDOKU_98_SOLVED_STORAGE: &str = "sudoku_98_solved";
     const WIZ_98_BEST_STORAGE: &str = "wiz_98_best_floor";
 
@@ -310,10 +314,17 @@ mod app {
                     (js_sys::Date::now() as u32) ^ 0xCAFE_9801,
                     load_setting(ACTION_98_BEST_STORAGE).parse().unwrap_or(1),
                 ),
-                exile_98: Exile98::new(
-                    (js_sys::Date::now() as u32) ^ 0xE711_E980,
-                    load_setting(EXILE_98_BEST_STORAGE).parse().unwrap_or(1),
-                ),
+                exile_98: {
+                    let mut g = Exile98::new(
+                        (js_sys::Date::now() as u32) ^ 0xE711_E980,
+                        load_setting(EXILE_98_BEST_STORAGE).parse().unwrap_or(1),
+                    );
+                    let saved = load_setting(EXILE_SAVE_KEY);
+                    if !saved.is_empty() {
+                        g.load_from_json(&saved);
+                    }
+                    g
+                },
                 sudoku_98: Sudoku98::new(
                     (js_sys::Date::now() as u32) ^ 0x50D0_9801,
                     load_setting(SUDOKU_98_SOLVED_STORAGE).parse().unwrap_or(0),
@@ -1241,7 +1252,7 @@ mod app {
             ("1. CLASSIC ROGUE", "80x25 ASCII 古き良きローグ", "[PLAYABLE]"),
             ("2. ROGUE-98 NEO", "PC-98ドット絵風 × スクロールローグ", "[PLAYABLE]"),
             ("3. ACTION-98", "POE2風ダークARPG (スクロール対応)", "[PLAYABLE]"),
-            ("4. EXILE-98", "POE2風ハクスラARPG (装備/瓶/Boss)", "[PLAYABLE]"),
+            ("4. EXILE-98", "PoE2風ハクスラARPG (探索/ジェム/樹)", "[PLAYABLE]"),
             ("5. SUDOKU-98", "9x9 クラシック数独 (メモ/ヒント付)", "[PLAYABLE]"),
             ("6. WIZ-98", "一人称3D迷宮RPG (ウィザードリィ風)", "[NEW!]"),
         ];
@@ -1474,7 +1485,7 @@ mod app {
             match state.game_mode {
                 GameMode::RogueNeo => state.rogue_neo.draw(&ctx, &state.sprites),
                 GameMode::Action98 => state.action_98.draw(&ctx, &state.sprites),
-                GameMode::Exile98 => state.exile_98.draw(&ctx, &state.sprites),
+                GameMode::Exile98 => crate::exile_render::draw_exile98(&state.exile_98, &ctx, &state.sprites),
                 GameMode::Wiz98 => state.wiz_98.draw(&ctx, &state.sprites),
                 _ => {}
             }
@@ -3176,7 +3187,7 @@ mod app {
                         let mut st = state.borrow_mut();
                         st.game_menu_idx = 3;
                         st.game_mode = GameMode::Exile98;
-                        st.set_status("EXILE-98 | WASD:移動 Z/SPC:斬撃 X/SHF:回避 C:炎 V:氷 1/2:瓶 E:装備", Color::Yellow);
+                        st.set_status("EXILE-98 | WASD:移動 ZCVF:技能 X:回避 1-3:瓶 E:拾う/施設 I:装備 K:ジェム P:樹 M:転送", Color::Yellow);
                         render(&st);
                     }
                     "5" => {
@@ -3213,7 +3224,7 @@ mod app {
                             }
                             3 => {
                                 st.game_mode = GameMode::Exile98;
-                                st.set_status("EXILE-98 | WASD:移動 Z/SPC:斬撃 X/SHF:回避 C:炎 V:氷 1/2:瓶 E:装備", Color::Yellow);
+                                st.set_status("EXILE-98 | WASD:移動 ZCVF:技能 X:回避 1-3:瓶 E:拾う/施設 I:装備 K:ジェム P:樹 M:転送", Color::Yellow);
                             }
                             4 => {
                                 st.game_mode = GameMode::Sudoku98;
@@ -3374,52 +3385,22 @@ mod app {
                 GameMode::Exile98 => {
                     let mut st = state.borrow_mut();
                     match key.as_str() {
-                        "Escape" => {
+                        "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | " " | "Tab" | "Shift" | "Backspace" => {
                             ev.prevent_default();
-                            st.exile_98.input = Default::default();
-                            st.game_mode = GameMode::Menu;
-                            st.set_status("GAMES | ↑↓/1-6/ENTER で選択 / ESCでメニュー", Color::Green);
-                            render(&st);
-                            return;
-                        }
-                        "ArrowUp" | "w" | "W" => { ev.prevent_default(); st.exile_98.input.up = true; }
-                        "ArrowDown" | "s" | "S" => { ev.prevent_default(); st.exile_98.input.down = true; }
-                        "ArrowLeft" | "a" | "A" => { ev.prevent_default(); st.exile_98.input.left = true; }
-                        "ArrowRight" | "d" | "D" => { ev.prevent_default(); st.exile_98.input.right = true; }
-                        " " | "z" | "Z" => {
-                            ev.prevent_default();
-                            st.exile_98.input.attack = true;
-                            st.exile_98.trigger_attack();
-                        }
-                        "Shift" | "x" | "X" => { ev.prevent_default(); st.exile_98.trigger_roll(); }
-                        "c" | "C" => { ev.prevent_default(); st.exile_98.trigger_fireball(); }
-                        "v" | "V" => { ev.prevent_default(); st.exile_98.trigger_frostwave(); }
-                        "e" | "E" => { ev.prevent_default(); st.exile_98.try_pickup_loot(); }
-                        "1" => {
-                            ev.prevent_default();
-                            if !st.exile_98.perk_choices.is_empty() {
-                                st.exile_98.choose_perk(0);
-                            } else {
-                                st.exile_98.use_life_flask();
-                            }
-                        }
-                        "2" => {
-                            ev.prevent_default();
-                            if !st.exile_98.perk_choices.is_empty() {
-                                st.exile_98.choose_perk(1);
-                            } else {
-                                st.exile_98.use_mana_flask();
-                            }
-                        }
-                        "3" => {
-                            ev.prevent_default();
-                            st.exile_98.choose_perk(2);
-                        }
-                        "r" | "R" | "Enter" if st.exile_98.game_over || key == "r" || key == "R" => {
-                            ev.prevent_default();
-                            st.exile_98.restart(js_sys::Date::now() as u32);
                         }
                         _ => {}
+                    }
+                    let exit = st.exile_98.handle_key(&key);
+                    if exit {
+                        st.exile_98.input = Default::default();
+                        st.game_mode = GameMode::Menu;
+                        st.set_status("GAMES | ↑↓/1-6/ENTER で選択 / ESCでメニュー", Color::Green);
+                        render(&st);
+                        return;
+                    }
+                    if st.exile_98.save_dirty {
+                        st.exile_98.save_dirty = false;
+                        save_setting(EXILE_SAVE_KEY, &st.exile_98.export_save_json());
                     }
                     save_setting(EXILE_98_BEST_STORAGE, &st.exile_98.best_wave.to_string());
                     draw_canvas(&st);
@@ -3751,6 +3732,10 @@ mod app {
                     } else if s.screen == ScreenId::Games && s.game_mode == GameMode::Exile98 {
                         let prev_best = s.exile_98.best_wave;
                         s.exile_98.step(dt);
+                        if s.exile_98.save_dirty {
+                            s.exile_98.save_dirty = false;
+                            save_setting(EXILE_SAVE_KEY, &s.exile_98.export_save_json());
+                        }
                         if s.exile_98.best_wave > prev_best {
                             save_setting(EXILE_98_BEST_STORAGE, &s.exile_98.best_wave.to_string());
                         }
@@ -3805,6 +3790,44 @@ mod app {
                 .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
                 .unwrap();
             cb.forget();
+        }
+
+        // Optional mouse aiming & left-click primary skill for EXILE-98 v2
+        {
+            let canvas_el: HtmlCanvasElement = get_el("game-canvas");
+            let st_m = Rc::clone(&state);
+            let c_m = canvas_el.clone();
+            let cb_move = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(move |ev: web_sys::MouseEvent| {
+                let mut s = st_m.borrow_mut();
+                if s.screen == ScreenId::Games && s.game_mode == GameMode::Exile98 {
+                    let rect = c_m.get_bounding_client_rect();
+                    if rect.width() > 0.0 && rect.height() > 0.0 {
+                        let cx = (ev.client_x() as f64 - rect.left()) * (640.0 / rect.width());
+                        let cy = (ev.client_y() as f64 - rect.top()) * (400.0 / rect.height());
+                        s.exile_98.aim_at_canvas(cx, cy);
+                    }
+                }
+            });
+            let _ = canvas_el.add_event_listener_with_callback("mousemove", cb_move.as_ref().unchecked_ref());
+            cb_move.forget();
+
+            let st_d = Rc::clone(&state);
+            let c_d = canvas_el.clone();
+            let cb_down = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(move |ev: web_sys::MouseEvent| {
+                let mut s = st_d.borrow_mut();
+                if s.screen == ScreenId::Games && s.game_mode == GameMode::Exile98 && ev.button() == 0 {
+                    let rect = c_d.get_bounding_client_rect();
+                    if rect.width() > 0.0 && rect.height() > 0.0 {
+                        let cx = (ev.client_x() as f64 - rect.left()) * (640.0 / rect.width());
+                        let cy = (ev.client_y() as f64 - rect.top()) * (400.0 / rect.height());
+                        s.exile_98.aim_at_canvas(cx, cy);
+                        s.exile_98.trigger_skill(0);
+                        draw_canvas(&s);
+                    }
+                }
+            });
+            let _ = canvas_el.add_event_listener_with_callback("mousedown", cb_down.as_ref().unchecked_ref());
+            cb_down.forget();
         }
 
         // On startup, focus password input or auto-verify saved token
