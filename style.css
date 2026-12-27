@@ -367,3 +367,26 @@ body {
     color: #000000;
   }
 }
+
+.gamepad-toast {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-12px);
+  padding: 6px 14px;
+  background: rgba(10, 14, 28, 0.94);
+  border: 1px solid var(--pc98-yellow);
+  color: var(--pc98-yellow);
+  font-family: var(--term-font);
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  z-index: 999;
+}
+.gamepad-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}

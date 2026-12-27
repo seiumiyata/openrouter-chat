@@ -159,6 +159,96 @@
       pad.addEventListener('pointerup', release);
       pad.addEventListener('pointercancel', release);
     })();
+
+    // Web Gamepad API support (works for EXILE-98 v2 & all games)
+    (() => {
+      if (!navigator.getGamepads) return;
+
+      const dispatchKey = (type, key) => {
+        const target = document.activeElement && document.activeElement.tagName === 'INPUT'
+          ? document.activeElement
+          : document;
+        target.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
+      };
+
+      const toast = document.createElement('div');
+      toast.id = 'gamepad-toast';
+      toast.className = 'gamepad-toast';
+      document.body.appendChild(toast);
+      let toastTimer = 0;
+      const showToast = (msg) => {
+        toast.textContent = msg;
+        toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+      };
+
+      // Standard Gamepad layout mapping
+      const BTN_MAP = {
+        0: ' ',          // A / Cross: Primary skill / confirm
+        1: 'Escape',     // B / Circle: Back / close
+        2: 'c',          // X / Square: Skill 2
+        3: 'v',          // Y / Triangle: Skill 3
+        4: 'e',          // LB / L1: Pickup / Interact
+        5: 'f',          // RB / R1: Skill 4
+        6: 'Shift',      // LT / L2: Dodge Roll
+        7: 'z',          // RT / R2: Hold Primary Attack
+        8: 'Tab',        // Select / Share: Full Map
+        9: 'i',          // Start / Options: Inventory
+        10: 'k',         // L3: Skill Gems
+        11: 'p',         // R3: Passive Tree
+        12: 'ArrowUp',
+        13: 'ArrowDown',
+        14: 'ArrowLeft',
+        15: 'ArrowRight',
+      };
+      const DEADZONE = 0.38;
+      const heldKeys = new Set();
+
+      const syncKey = (key, down) => {
+        if (down && !heldKeys.has(key)) {
+          heldKeys.add(key);
+          dispatchKey('keydown', key);
+        } else if (!down && heldKeys.has(key)) {
+          heldKeys.delete(key);
+          dispatchKey('keyup', key);
+        }
+      };
+
+      window.addEventListener('gamepadconnected', (e) => {
+        const name = (e.gamepad && e.gamepad.id) ? e.gamepad.id.slice(0, 26) : 'Gamepad';
+        showToast(`🎮 接続: ${name}`);
+      });
+      window.addEventListener('gamepaddisconnected', () => {
+        for (const k of Array.from(heldKeys)) syncKey(k, false);
+        showToast('🎮 コントローラー切断');
+      });
+
+      const poll = () => {
+        const pads = navigator.getGamepads();
+        const active = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+        if (active) {
+          const desired = new Set();
+          for (const [idxStr, key] of Object.entries(BTN_MAP)) {
+            const b = active.buttons[Number(idxStr)];
+            if (b && (b.pressed || b.value > 0.5)) desired.add(key);
+          }
+          const ax = active.axes[0] || 0;
+          const ay = active.axes[1] || 0;
+          if (ax < -DEADZONE) desired.add('ArrowLeft');
+          if (ax > DEADZONE) desired.add('ArrowRight');
+          if (ay < -DEADZONE) desired.add('ArrowUp');
+          if (ay > DEADZONE) desired.add('ArrowDown');
+
+          for (const k of desired) syncKey(k, true);
+          for (const k of Array.from(heldKeys)) {
+            if (!desired.has(k)) syncKey(k, false);
+          }
+        }
+        requestAnimationFrame(poll);
+      };
+      requestAnimationFrame(poll);
+    })();
   </script>
 </body>
 </html>
