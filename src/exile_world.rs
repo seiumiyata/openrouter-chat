@@ -205,6 +205,7 @@ pub struct ZoneMap {
     pub facilities: Vec<Facility>,
     pub chests: Vec<Chest>,
     pub spawns: Vec<EnemySpawn>,
+    #[allow(dead_code)]
     pub atlas_tier: u32,
 }
 
@@ -582,10 +583,12 @@ pub struct ExileSave {
 }
 
 impl ExileSave {
+    #[allow(dead_code)]
     pub fn find_slot(equipped: &[Option<LootItem>; 6], slot: Slot) -> &Option<LootItem> {
         &equipped[slot_index(slot)]
     }
 
+    #[allow(dead_code)]
     pub fn set_slot(equipped: &mut [Option<LootItem>; 6], slot: Slot, item: Option<LootItem>) -> Option<LootItem> {
         std::mem::replace(&mut equipped[slot_index(slot)], item)
     }

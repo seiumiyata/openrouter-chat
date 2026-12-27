@@ -57,6 +57,14 @@ pub struct EEnemy {
     pub phase2: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElemKind {
+    Physical,
+    Fire,
+    Cold,
+    Light,
+}
+
 #[derive(Debug, Clone)]
 pub struct EProj {
     pub x: f64,
@@ -68,6 +76,7 @@ pub struct EProj {
     pub life: f64,
     pub friendly: bool,
     pub color: &'static str,
+    pub elem: ElemKind,
     pub radius: f64,
     pub pierce: u32,
     pub hit_ids: Vec<usize>,
@@ -88,6 +97,7 @@ pub struct Telegraph {
     pub dmg: f64,
     pub friendly: bool,
     pub color: &'static str,
+    pub elem: ElemKind,
     pub stagger: f64,
 }
 
@@ -735,6 +745,7 @@ impl Exile98 {
                         life: 0.95,
                         friendly: true,
                         color: "#7bed9f",
+                        elem: ElemKind::Physical,
                         radius: 6.0,
                         pierce: eff.pierce,
                         hit_ids: Vec::new(),
@@ -758,6 +769,7 @@ impl Exile98 {
                     dmg: base_dmg,
                     friendly: true,
                     color: "#7bed9f",
+                    elem: ElemKind::Physical,
                     stagger: base_stagger,
                 });
             }
@@ -780,6 +792,7 @@ impl Exile98 {
                         life: 1.15,
                         friendly: true,
                         color: "#ff8c2e",
+                        elem: ElemKind::Fire,
                         radius: 9.0,
                         pierce: eff.pierce,
                         hit_ids: Vec::new(),
@@ -987,7 +1000,8 @@ impl Exile98 {
                 e.chill_t = 3.0;
             }
             if e.stunned_t <= 0.0 {
-                e.stagger += stagger_add;
+                let stag_mult = if e.rare_mod == Some(RareMod::Armored) { 0.58 } else { 1.0 };
+                e.stagger += stagger_add * stag_mult;
                 if e.stagger >= e.max_stagger {
                     e.stagger = 0.0;
                     e.stunned_t = 1.9;
@@ -1413,6 +1427,19 @@ impl Exile98 {
             if !e.aggro {
                 continue;
             }
+            // Leash non-boss enemies back toward home position if player retreats far
+            if e.tier != EnemyTier::Boss && d > 440.0 {
+                let hx = e.home_x - e.x;
+                let hy = e.home_y - e.y;
+                let hd = (hx * hx + hy * hy).sqrt();
+                if hd > 10.0 {
+                    e.x += (hx / hd) * e.speed * 0.8 * dt;
+                    e.y += (hy / hd) * e.speed * 0.8 * dt;
+                } else {
+                    e.aggro = false;
+                }
+                continue;
+            }
             if e.tier == EnemyTier::Boss && !e.phase2 && e.hp < e.max_hp * 0.5 {
                 e.phase2 = true;
                 pending_tele.push(Telegraph {
@@ -1424,11 +1451,13 @@ impl Exile98 {
                     dmg: e.atk * 1.4,
                     friendly: false,
                     color: "#ff4757",
+                    elem: ElemKind::Fire,
                     stagger: 0.0,
                 });
             }
 
             let slow = if e.chill_t > 0.0 { 0.55 } else { 1.0 };
+            let haste_cd = if e.rare_mod == Some(RareMod::Hasted) { 0.72 } else { 1.0 };
             e.facing_left = dx < 0.0;
             if e.attack_cd > 0.0 {
                 e.attack_cd -= dt;
@@ -1453,7 +1482,13 @@ impl Exile98 {
             if e.attack_cd <= 0.0 {
                 match e.archetype {
                     EnemyArchetype::Boss => {
-                        e.attack_cd = if e.phase2 { 1.65 } else { 2.2 };
+                        e.attack_cd = (if e.phase2 { 1.65 } else { 2.2 }) * haste_cd;
+                        let (b_elem, b_col) = match self.map.kind {
+                            ZoneKind::CrystalCave => (ElemKind::Cold, "#66d9ff"),
+                            ZoneKind::ObsidianForge => (ElemKind::Fire, "#ff6b35"),
+                            ZoneKind::AtlasMap => (ElemKind::Light, "#ffe066"),
+                            _ => (ElemKind::Physical, "#ff4757"),
+                        };
                         pending_tele.push(Telegraph {
                             x: px,
                             y: py,
@@ -1462,13 +1497,20 @@ impl Exile98 {
                             max_timer: 0.85,
                             dmg: e.atk,
                             friendly: false,
-                            color: "#ff4757",
+                            color: b_col,
+                            elem: b_elem,
                             stagger: 0.0,
                         });
                     }
                     EnemyArchetype::Cultist => {
                         if d < 240.0 {
-                            e.attack_cd = 1.9;
+                            e.attack_cd = 1.9 * haste_cd;
+                            let (p_elem, p_col) = match e.rare_mod {
+                                Some(RareMod::Pyromancer) => (ElemKind::Fire, "#ff7a3b"),
+                                Some(RareMod::Frostbound) => (ElemKind::Cold, "#66d9ff"),
+                                Some(RareMod::Shocking) => (ElemKind::Light, "#ffe066"),
+                                _ => (ElemKind::Fire, "#ff7a7a"),
+                            };
                             pending_proj.push(EProj {
                                 x: e.x,
                                 y: e.y,
@@ -1478,7 +1520,8 @@ impl Exile98 {
                                 stagger: 0.0,
                                 life: 1.9,
                                 friendly: false,
-                                color: if e.rare_mod == Some(RareMod::Frostbound) { "#66d9ff" } else { "#ff7a7a" },
+                                color: p_col,
+                                elem: p_elem,
                                 radius: 6.0,
                                 pierce: 0,
                                 hit_ids: Vec::new(),
@@ -1491,9 +1534,61 @@ impl Exile98 {
                         }
                     }
                     _ => {
-                        if d <= e.radius + 22.0 {
-                            e.attack_cd = 1.15;
-                            player_dmg += e.atk;
+                        if e.rare_mod == Some(RareMod::Pyromancer) && d < 185.0 {
+                            e.attack_cd = 2.4 * haste_cd;
+                            pending_tele.push(Telegraph {
+                                x: px,
+                                y: py,
+                                radius: 46.0,
+                                timer: 0.85,
+                                max_timer: 0.85,
+                                dmg: e.atk * 1.1,
+                                friendly: false,
+                                color: "#ff7a3b",
+                                elem: ElemKind::Fire,
+                                stagger: 0.0,
+                            });
+                        } else if e.rare_mod == Some(RareMod::Shocking) && d < 145.0 {
+                            e.attack_cd = 2.3 * haste_cd;
+                            pending_tele.push(Telegraph {
+                                x: e.x,
+                                y: e.y,
+                                radius: 62.0,
+                                timer: 0.72,
+                                max_timer: 0.72,
+                                dmg: e.atk * 1.05,
+                                friendly: false,
+                                color: "#ffe066",
+                                elem: ElemKind::Light,
+                                stagger: 0.0,
+                            });
+                        } else if d <= e.radius + 22.0 {
+                            e.attack_cd = 1.15 * haste_cd;
+                            if e.rare_mod == Some(RareMod::Frostbound) {
+                                player_dmg += e.atk * 0.5;
+                                pending_proj.push(EProj {
+                                    x: px,
+                                    y: py,
+                                    vx: 0.0,
+                                    vy: 0.0,
+                                    dmg: e.atk * 0.65,
+                                    stagger: 0.0,
+                                    life: 0.15,
+                                    friendly: false,
+                                    color: "#66d9ff",
+                                    elem: ElemKind::Cold,
+                                    radius: 14.0,
+                                    pierce: 0,
+                                    hit_ids: Vec::new(),
+                                    ignite: false,
+                                    freeze: false,
+                                    leech: 0.0,
+                                    crit_bonus: 0.0,
+                                    crit_mult_bonus: 0.0,
+                                });
+                            } else {
+                                player_dmg += e.atk;
+                            }
                         }
                     }
                 }
@@ -1509,7 +1604,7 @@ impl Exile98 {
         self.telegraphs.extend(pending_tele);
         self.projs.extend(pending_proj);
         if player_dmg > 0.0 {
-            self.damage_player(player_dmg);
+            self.damage_player_elem(player_dmg, ElemKind::Physical);
         }
     }
 
@@ -1554,8 +1649,9 @@ impl Exile98 {
                 let d = ((self.px - px).powi(2) + (self.py - py).powi(2)).sqrt();
                 if d <= 14.0 + self.projs[i].radius {
                     let dmg = self.projs[i].dmg;
+                    let elem = self.projs[i].elem;
                     self.projs.remove(i);
-                    self.damage_player(dmg);
+                    self.damage_player_elem(dmg, elem);
                     continue;
                 }
             }
@@ -1600,7 +1696,7 @@ impl Exile98 {
                 } else {
                     let d = ((self.px - t.x).powi(2) + (self.py - t.y).powi(2)).sqrt();
                     if d <= t.radius {
-                        self.damage_player(t.dmg);
+                        self.damage_player_elem(t.dmg, t.elem);
                     }
                     self.shake = self.shake.max(6.0);
                 }
@@ -1626,13 +1722,21 @@ impl Exile98 {
         });
     }
 
-    fn damage_player(&mut self, raw: f64) {
+    pub fn damage_player_elem(&mut self, raw: f64, elem: ElemKind) {
         if self.invuln > 0.0 || self.map.kind == ZoneKind::Camp {
             return;
         }
+        let st = self.stats();
+        let res = match elem {
+            ElemKind::Physical => 0.0,
+            ElemKind::Fire => st.fire_res,
+            ElemKind::Cold => st.cold_res,
+            ElemKind::Light => st.light_res,
+        };
+        let mitigated = (raw * (1.0 - res)).max(1.0);
         self.invuln = 0.25;
         self.es_delay = 2.6;
-        let mut dmg = raw.max(1.0);
+        let mut dmg = mitigated;
         if self.es > 0.0 {
             let absorbed = self.es.min(dmg);
             self.es -= absorbed;
@@ -1642,7 +1746,13 @@ impl Exile98 {
             self.hp -= dmg;
         }
         self.shake = self.shake.max(5.0);
-        self.spawn_float(self.px, self.py - 28.0, format!("-{:.0}", raw), "#ff5c5c", false);
+        let col = match elem {
+            ElemKind::Physical => "#ff5c5c",
+            ElemKind::Fire => "#ff9f43",
+            ElemKind::Cold => "#66d9ff",
+            ElemKind::Light => "#ffe066",
+        };
+        self.spawn_float(self.px, self.py - 28.0, format!("-{:.0}", mitigated), col, false);
 
         if self.hp <= 0.0 {
             // Softcore PoE2 penalty: respawn at Camp, small XP loss, keep all gear & stash!
@@ -2000,6 +2110,193 @@ impl Exile98 {
         self.save_dirty = true;
     }
 
+    /// Handles left-clicks on the 640x400 canvas. Returns `true` if handled by UI/HUD.
+    pub fn handle_canvas_click(&mut self, cx: f64, cy: f64) -> bool {
+        // Click top-right quick menu bar [I][K][P][M][Tab]
+        if cy <= 24.0 && cx >= 380.0 && self.overlay != OverlayMode::ClassSelect {
+            if cx < 432.0 {
+                self.overlay = if self.overlay == OverlayMode::Inventory { OverlayMode::None } else { OverlayMode::Inventory };
+            } else if cx < 484.0 {
+                self.overlay = if self.overlay == OverlayMode::Skills { OverlayMode::None } else { OverlayMode::Skills };
+            } else if cx < 528.0 {
+                self.overlay = if self.overlay == OverlayMode::Passives { OverlayMode::None } else { OverlayMode::Passives };
+            } else if cx < 580.0 {
+                self.overlay = if self.overlay == OverlayMode::Waypoint { OverlayMode::None } else { OverlayMode::Waypoint };
+            } else {
+                self.overlay = if self.overlay == OverlayMode::Minimap { OverlayMode::None } else { OverlayMode::Minimap };
+            }
+            return true;
+        }
+
+        // Click bottom HUD flasks [1-3] and skills [Z/C/V/F] during gameplay
+        if self.overlay == OverlayMode::None && cy >= 344.0 {
+            if cy >= 351.0 && cy <= 388.0 {
+                for i in 0..3 {
+                    let fx = 86.0 + i as f64 * 46.0;
+                    if cx >= fx && cx <= fx + 40.0 {
+                        match i {
+                            0 => self.use_life_flask(),
+                            1 => self.use_mana_flask(),
+                            _ => self.use_speed_flask(),
+                        }
+                        return true;
+                    }
+                }
+                for i in 0..4 {
+                    let sx = 240.0 + i as f64 * 82.0;
+                    if cx >= sx && cx <= sx + 76.0 {
+                        self.trigger_skill(i);
+                        return true;
+                    }
+                }
+            }
+            return true;
+        }
+
+        // Clicking outside modal closes it (except ClassSelect)
+        if self.overlay != OverlayMode::None && self.overlay != OverlayMode::ClassSelect {
+            if cx < 18.0 || cx > 622.0 || cy < 28.0 || cy > 342.0 {
+                self.overlay = OverlayMode::None;
+                return true;
+            }
+        }
+
+        match self.overlay {
+            OverlayMode::ClassSelect => {
+                for (i, c) in CharClass::ALL.iter().enumerate() {
+                    let x = 36.0 + i as f64 * 194.0;
+                    if cx >= x && cx <= x + 180.0 && cy >= 78.0 && cy <= 288.0 {
+                        self.select_class_and_start(*c);
+                        return true;
+                    }
+                }
+                true
+            }
+            OverlayMode::Inventory | OverlayMode::Salvage => {
+                let is_salvage = self.overlay == OverlayMode::Salvage;
+                // Orb bar
+                if cy >= 268.0 && cy <= 312.0 {
+                    for i in 0..5 {
+                        let ox = 34.0 + i as f64 * 112.0;
+                        if cx >= ox && cx <= ox + 106.0 {
+                            self.orb_cursor = i;
+                            return true;
+                        }
+                    }
+                }
+                // Backpack rows
+                if cx >= 256.0 && cx <= 604.0 {
+                    for i in 0..self.inventory.len().min(9) {
+                        let y = 92.0 + i as f64 * 19.0;
+                        if cy >= y - 12.0 && cy <= y + 6.0 {
+                            if self.inv_cursor == i {
+                                if is_salvage {
+                                    self.salvage_selected();
+                                } else {
+                                    self.equip_selected();
+                                }
+                            } else {
+                                self.inv_cursor = i;
+                            }
+                            return true;
+                        }
+                    }
+                }
+                true
+            }
+            OverlayMode::Stash => {
+                for i in 0..self.stash.len().min(12) {
+                    let y = 84.0 + i as f64 * 19.0;
+                    if cx >= 34.0 && cx <= 594.0 && cy >= y - 12.0 && cy <= y + 6.0 {
+                        if self.stash_cursor == i && self.inventory.len() < INVENTORY_CAP {
+                            let item = self.stash.remove(i);
+                            self.show_toast(format!("倉庫から取出: {}", item.name), item.rarity.color());
+                            self.inventory.push(item);
+                            self.stash_cursor = self.stash_cursor.min(self.stash.len().saturating_sub(1));
+                            self.save_dirty = true;
+                        } else {
+                            self.stash_cursor = i;
+                        }
+                        return true;
+                    }
+                }
+                true
+            }
+            OverlayMode::Skills => {
+                for i in 0..4 {
+                    let y = 86.0 + i as f64 * 54.0;
+                    if cy >= y && cy <= y + 42.0 {
+                        if cx >= 34.0 && cx <= 194.0 {
+                            let same = self.skill_cursor == i && self.link_cursor == 0;
+                            self.skill_cursor = i;
+                            self.link_cursor = 0;
+                            if same {
+                                self.cycle_gem_slot();
+                            }
+                            return true;
+                        }
+                        for s in 0..3 {
+                            let sx = 224.0 + s as f64 * 126.0;
+                            if cx >= sx && cx <= sx + 96.0 {
+                                let same = self.skill_cursor == i && self.link_cursor == s + 1;
+                                self.skill_cursor = i;
+                                self.link_cursor = s + 1;
+                                if same {
+                                    self.cycle_gem_slot();
+                                }
+                                return true;
+                            }
+                        }
+                    }
+                }
+                true
+            }
+            OverlayMode::Passives => {
+                for n in &PASSIVE_NODES {
+                    let d = ((cx - n.x).powi(2) + (cy - n.y).powi(2)).sqrt();
+                    if d <= 14.0 {
+                        let same = self.tree_cursor == n.id;
+                        self.tree_cursor = n.id;
+                        if same || can_allocate_node(&self.allocated_nodes, n.id) {
+                            self.allocate_selected_node();
+                        }
+                        return true;
+                    }
+                }
+                true
+            }
+            OverlayMode::Waypoint => {
+                for i in 0..self.unlocked_zones.len() {
+                    let y = 92.0 + i as f64 * 34.0;
+                    if cx >= 48.0 && cx <= 588.0 && cy >= y - 20.0 && cy <= y + 8.0 {
+                        let z = self.unlocked_zones[i];
+                        self.wp_cursor = i;
+                        self.enter_zone(z, self.atlas_tier);
+                        return true;
+                    }
+                }
+                true
+            }
+            OverlayMode::AtlasDevice => {
+                for i in 0..5 {
+                    let y = 92.0 + i as f64 * 36.0;
+                    if cx >= 48.0 && cx <= 588.0 && cy >= y - 20.0 && cy <= y + 10.0 {
+                        self.atlas_cursor = i;
+                        let tier = self.atlas_tier + i as u32;
+                        self.enter_zone(ZoneKind::AtlasMap, tier);
+                        return true;
+                    }
+                }
+                true
+            }
+            OverlayMode::Minimap => {
+                self.overlay = OverlayMode::None;
+                true
+            }
+            OverlayMode::None => false,
+        }
+    }
+
     pub fn nearby_prompt(&self) -> Option<String> {
         for gl in &self.loot {
             if ((gl.x - self.px).powi(2) + (gl.y - self.py).powi(2)).sqrt() < 52.0 {
@@ -2112,5 +2409,52 @@ mod tests {
         assert_eq!(eff.proj_count, 3);
         assert!(eff.radius > 50.0);
         assert!(eff.stagger_mult > 1.5);
+    }
+
+    #[test]
+    fn elemental_resistance_mitigates_damage() {
+        let mut g = Exile98::build_fresh(CharClass::Warrior, 55, 1);
+        g.enter_zone(ZoneKind::Ruins, 1);
+        g.equipped[slot_index(Slot::Ring)] = Some(LootItem {
+            id: 99,
+            name: "炎護の指輪".into(),
+            slot: Slot::Ring,
+            rarity: Rarity::Magic,
+            level: 1,
+            base_atk: 0.0,
+            base_hp: 0.0,
+            base_es: 0.0,
+            base_speed: 0.0,
+            affixes: vec![crate::exile_data::Affix {
+                prefix: false,
+                name: "・炎護".into(),
+                stat: AffixStat::FireRes,
+                value: 0.50,
+            }],
+            unique_note: None,
+        });
+        g.es = 0.0;
+        let hp_before = g.hp;
+        g.damage_player_elem(100.0, ElemKind::Fire);
+        let taken = hp_before - g.hp;
+        assert!((taken - 50.0).abs() < 0.01, "expected 50 fire dmg, got {taken}");
+    }
+
+    #[test]
+    fn canvas_click_handles_class_select_and_hud() {
+        let mut g = Exile98::new(12, 1);
+        assert_eq!(g.overlay, OverlayMode::ClassSelect);
+        // Click Sorceress card (3rd card)
+        assert!(g.handle_canvas_click(450.0, 150.0));
+        assert_eq!(g.overlay, OverlayMode::None);
+        assert_eq!(g.class, CharClass::Sorceress);
+        // Click top-right [I] tab
+        assert!(g.handle_canvas_click(400.0, 10.0));
+        assert_eq!(g.overlay, OverlayMode::Inventory);
+        // Click outside modal to close
+        assert!(g.handle_canvas_click(10.0, 200.0));
+        assert_eq!(g.overlay, OverlayMode::None);
+        // Click in gameplay area returns false (triggers attack)
+        assert!(!g.handle_canvas_click(320.0, 200.0));
     }
 }

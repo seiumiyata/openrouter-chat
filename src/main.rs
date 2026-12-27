@@ -3820,8 +3820,14 @@ mod app {
                     if rect.width() > 0.0 && rect.height() > 0.0 {
                         let cx = (ev.client_x() as f64 - rect.left()) * (640.0 / rect.width());
                         let cy = (ev.client_y() as f64 - rect.top()) * (400.0 / rect.height());
-                        s.exile_98.aim_at_canvas(cx, cy);
-                        s.exile_98.trigger_skill(0);
+                        if !s.exile_98.handle_canvas_click(cx, cy) {
+                            s.exile_98.aim_at_canvas(cx, cy);
+                            s.exile_98.trigger_skill(0);
+                        }
+                        if s.exile_98.save_dirty {
+                            s.exile_98.save_dirty = false;
+                            save_setting(EXILE_SAVE_KEY, &s.exile_98.export_save_json());
+                        }
                         draw_canvas(&s);
                     }
                 }

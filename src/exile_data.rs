@@ -150,6 +150,7 @@ pub enum ZoneKind {
 }
 
 impl ZoneKind {
+    #[allow(dead_code)]
     pub const COMBAT_ZONES: [ZoneKind; 4] = [
         ZoneKind::Ruins,
         ZoneKind::CrystalCave,
@@ -157,6 +158,7 @@ impl ZoneKind {
         ZoneKind::AtlasMap,
     ];
 
+    #[allow(dead_code)]
     pub fn index(self) -> usize {
         match self {
             ZoneKind::Camp => 0,
@@ -197,6 +199,7 @@ impl ZoneKind {
         }
     }
 
+    #[allow(dead_code)]
     pub fn boss_name(self) -> &'static str {
         match self {
             ZoneKind::Camp => "",
@@ -908,6 +911,7 @@ impl SkillGem {
         SkillGem::FrostNova,
     ];
 
+    #[allow(dead_code)]
     pub fn name(self) -> &'static str {
         match self {
             SkillGem::HeavyCleave => "Heavy Cleave",

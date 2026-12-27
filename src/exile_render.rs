@@ -665,6 +665,27 @@ fn draw_inventory(g: &Exile98, ctx: &CanvasRenderingContext2d, salvage_mode: boo
         }
     }
 
+    // Compact live stats & elemental resistances
+    let st = g.stats();
+    ctx.set_fill_style_str("#7bed9f");
+    ctx.set_font("9px monospace");
+    let _ = ctx.fill_text(
+        &format!("ATK:{:.0} CRIT:{:.0}% SPD:{:.0}", st.atk, st.crit_chance * 100.0, st.speed),
+        34.0,
+        233.0,
+    );
+    ctx.set_fill_style_str("#ffe066");
+    let _ = ctx.fill_text(
+        &format!(
+            "耐性 火:{:.0}% 氷:{:.0}% 雷:{:.0}%",
+            st.fire_res * 100.0,
+            st.cold_res * 100.0,
+            st.light_res * 100.0
+        ),
+        34.0,
+        246.0,
+    );
+
     // Orb bar
     ctx.set_fill_style_str("#ffdf5c");
     ctx.set_font("bold 10px monospace");
