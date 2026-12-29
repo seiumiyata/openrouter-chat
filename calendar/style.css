@@ -421,6 +421,23 @@ html, body {
   #lark-badge { display: none; }
 }
 
+@media (max-width: 520px) {
+  .topbar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    padding: calc(8px + var(--safe-top)) 10px 8px;
+  }
+  .top-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .top-actions .icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+}
+
 /* =================================================================
    PC-98 Classic 16-color CRT Theme (default, toggled via #btn-theme)
    ================================================================= */

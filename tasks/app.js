@@ -1972,7 +1972,7 @@
     if (themeBtn) themeBtn.addEventListener('click', toggleTheme);
   }
 
-  const LS_THEME_KEY = 'task98_theme';
+  const LS_THEME_KEY = 'ui98_theme';
   function applyTheme(theme) {
     const mode = theme === 'modern' ? 'modern' : 'pc98';
     document.body.classList.toggle('theme-pc98', mode === 'pc98');

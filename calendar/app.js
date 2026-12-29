@@ -6,7 +6,7 @@
   const LS_TOKEN_KEY = 'openrouter_proxy_token';
   const LS_EVENTS_KEY = 'cal98_events_cache_v1';
   const LS_TASKS_KEY = 'task98_tasks_cache_v1';
-  const LS_THEME_KEY = 'cal98_theme';
+  const LS_THEME_KEY = 'ui98_theme';
   const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 
   const state = {
@@ -268,12 +268,13 @@
         .map((it) => {
           if (it.kind === 'task') {
             const done = it.data.status === 'done' ? 'done' : '';
-            return `<div class="event-chip task-chip ${done}" data-task="${escapeHtml(it.data.id)}" title="TASK-98">✓ ${escapeHtml(it.data.title)}</div>`;
+            return `<div class="event-chip task-chip ${done}" data-task="${escapeHtml(it.data.id)}" title="TASK-98: ${escapeHtml(it.data.title)}">✓ ${escapeHtml(it.data.title)}</div>`;
           }
           const ev = it.data;
           const time = eventTimeLabel(ev);
           const larkCls = ev.source === 'lark' || ev.lark_event_id ? 'lark-chip' : '';
-          return `<div class="event-chip ${larkCls}" style="background:${escapeHtml(ev.color || '#58a6ff')}33;border-left-color:${escapeHtml(ev.color || '#58a6ff')}" data-event="${escapeHtml(ev.id)}">${time && !ev.all_day ? escapeHtml(time) + ' ' : ''}${escapeHtml(ev.title)}</div>`;
+          const fullLabel = `${time && !ev.all_day ? time + ' ' : ''}${ev.title}`;
+          return `<div class="event-chip ${larkCls}" style="background:${escapeHtml(ev.color || '#58a6ff')}33;border-left-color:${escapeHtml(ev.color || '#58a6ff')}" data-event="${escapeHtml(ev.id)}" title="${escapeHtml(fullLabel)}">${escapeHtml(fullLabel)}</div>`;
         })
         .join('');
       const more = items.length > 3 ? `<div class="more-chip">+${items.length - 3}件</div>` : '';
@@ -614,7 +615,7 @@
       else if (e.key === 'm') setView('month');
       else if (e.key === 'w') setView('week');
       else if (e.key === 'a') setView('agenda');
-      else if (e.key === 'd') toggleTheme();
+      else if (e.key === 'v' || e.key === 'V') toggleTheme();
       else if (e.key === 's') syncLarkNow();
       else if (e.key === 'ArrowLeft') shiftPeriod(-1);
       else if (e.key === 'ArrowRight') shiftPeriod(1);
