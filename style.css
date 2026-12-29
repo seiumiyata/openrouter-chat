@@ -180,8 +180,8 @@ body {
   width: 100%;
   height: var(--cell-h);
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: calc(var(--cell-w) * 0.6);
+  grid-template-columns: repeat(8, 1fr);
+  gap: calc(var(--cell-w) * 0.45);
   padding: 0 calc(var(--cell-w) * 0.5);
   background: var(--pc98-black);
 }

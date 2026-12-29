@@ -1860,6 +1860,26 @@ mod app {
                         st.proxy_token = token.clone();
                         save_setting(PROXY_TOKEN_STORAGE, &token);
                         st.screen = ScreenId::Menu;
+                        let search = js_sys::eval("window.location.search")
+                            .ok()
+                            .and_then(|v| v.as_string())
+                            .unwrap_or_default();
+                        if !search.is_empty() {
+                            if let Some(target) = search
+                                .trim_start_matches('?')
+                                .split('&')
+                                .find_map(|kv| kv.strip_prefix("screen="))
+                            {
+                                st.screen = match target {
+                                    "help" => ScreenId::Help,
+                                    "chat" => ScreenId::Chat,
+                                    "bbs" => ScreenId::Bbs,
+                                    "settings" => ScreenId::Settings,
+                                    "games" => ScreenId::Games,
+                                    _ => ScreenId::Menu,
+                                };
+                            }
+                        }
                         st.set_status("LOGIN OK | ↑↓/1-5/ENTER でメニュー選択", Color::Green);
                         render(&st);
                     }

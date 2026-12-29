@@ -948,6 +948,12 @@
     $('ai-plan-apply').addEventListener('click', saveAiSelectedSlots);
 
     document.addEventListener('keydown', (e) => {
+      if (e.key === 'F1') { e.preventDefault(); window.location.href = '../?screen=help'; return; }
+      if (e.key === 'F2') { e.preventDefault(); window.location.href = '../?screen=chat'; return; }
+      if (e.key === 'F3') { e.preventDefault(); window.location.href = '../?screen=bbs'; return; }
+      if (e.key === 'F4') { e.preventDefault(); window.location.href = '../?screen=settings'; return; }
+      if (e.key === 'F5') { e.preventDefault(); window.location.href = '../?screen=games'; return; }
+
       const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName);
       if (e.key === 'Escape') {
         closeEventModal();
