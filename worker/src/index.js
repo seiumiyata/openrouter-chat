@@ -164,6 +164,8 @@ export default {
           tokenRequired: Boolean((env.APP_ACCESS_TOKEN || "").trim()),
           globalRateLimit: Boolean(env.AUTH_KV),
           tasksDb: Boolean(env.TASKS_DB),
+          calendarDb: Boolean(env.TASKS_DB),
+          larkConfigured: isLarkConfigured(env),
         },
         200,
         cors
@@ -235,6 +237,35 @@ export default {
       } catch (err) {
         return jsonResponse(
           { error: String((err && err.message) || err || "Task API error") },
+          500,
+          cors
+        );
+      }
+    }
+
+    // --- Calendar API (Cloudflare D1 + optional Lark Open Platform v4 sync) ---
+    if (url.pathname === "/api/calendar/events" || url.pathname.startsWith("/api/calendar/events/")) {
+      if (!env.TASKS_DB) {
+        return jsonResponse({ error: "TASKS_DB D1 binding is not configured" }, 500, cors);
+      }
+      try {
+        return await handleCalendarApi(request, env, env.TASKS_DB, url, cors);
+      } catch (err) {
+        return jsonResponse(
+          { error: String((err && err.message) || err || "Calendar API error") },
+          500,
+          cors
+        );
+      }
+    }
+
+    // --- Lark Calendar Integration API ---
+    if (url.pathname === "/api/lark/status" || url.pathname === "/api/lark/sync") {
+      try {
+        return await handleLarkApi(request, env, url.pathname, cors);
+      } catch (err) {
+        return jsonResponse(
+          { error: String((err && err.message) || err || "Lark API error") },
           500,
           cors
         );
@@ -665,4 +696,461 @@ async function handleTasksApi(request, db, pathname, cors) {
 
   return jsonResponse({ error: "Not found" }, 404, cors);
 }
+
+// ---------------- Calendar D1 + Lark Open Platform v4 Sync ----------------
+
+function getLarkBaseUrl(env) {
+  const raw = String(env.LARK_BASE_URL || "https://open.larksuite.com").trim().replace(/\/+$/, "");
+  return raw || "https://open.larksuite.com";
+}
+
+function isLarkConfigured(env) {
+  return Boolean(
+    String(env.LARK_APP_ID || "").trim() &&
+      String(env.LARK_APP_SECRET || "").trim() &&
+      String(env.LARK_CALENDAR_ID || "").trim()
+  );
+}
+
+function rowToEvent(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    description: typeof row.description === "string" ? row.description : "",
+    location: typeof row.location === "string" ? row.location : "",
+    start_at: row.start_at,
+    end_at: row.end_at || null,
+    all_day: Boolean(row.all_day),
+    color: row.color || "#58a6ff",
+    lark_event_id: row.lark_event_id || null,
+    lark_calendar_id: row.lark_calendar_id || null,
+    source: row.source === "lark" ? "lark" : "local",
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function toLarkTime(val, allDay) {
+  if (!val) return null;
+  if (allDay) {
+    const dateStr = String(val).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+    return { date: dateStr };
+  }
+  const s = String(val).trim();
+  // Interpret YYYY-MM-DDTHH:MM without timezone as JST (+09:00)
+  const iso = /[Z+-]\d{2}:?\d{2}$|Z$/i.test(s) ? s : `${s.length === 16 ? s + ":00" : s}+09:00`;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  return { timestamp: String(Math.floor(ms / 1000)) };
+}
+
+function fromLarkTime(obj) {
+  if (!obj) return { value: null, allDay: false };
+  if (obj.date) {
+    return { value: String(obj.date), allDay: true };
+  }
+  if (obj.timestamp) {
+    const ms = Number(obj.timestamp) * 1000;
+    if (Number.isFinite(ms)) {
+      // Convert to JST YYYY-MM-DDTHH:MM for consistent display with TASK-98
+      const d = new Date(ms + 9 * 3600 * 1000);
+      return { value: d.toISOString().slice(0, 16), allDay: false };
+    }
+  }
+  return { value: null, allDay: false };
+}
+
+async function getLarkTenantToken(env) {
+  const base = getLarkBaseUrl(env);
+  const resp = await fetch(`${base}/open-apis/auth/v3/tenant_access_token/internal`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      app_id: String(env.LARK_APP_ID || "").trim(),
+      app_secret: String(env.LARK_APP_SECRET || "").trim(),
+    }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data.code !== 0 || !data.tenant_access_token) {
+    throw new Error(`Lark auth failed: ${data.msg || resp.status}`);
+  }
+  return data.tenant_access_token;
+}
+
+async function pushEventToLark(env, ev) {
+  if (!isLarkConfigured(env)) return null;
+  const token = await getLarkTenantToken(env);
+  const base = getLarkBaseUrl(env);
+  const calId = encodeURIComponent(String(env.LARK_CALENDAR_ID).trim());
+  const startTime = toLarkTime(ev.start_at, ev.all_day);
+  if (!startTime) return null;
+  let endTime = toLarkTime(ev.end_at || ev.start_at, ev.all_day);
+  if (!endTime) endTime = startTime;
+  if (!ev.all_day && Number(endTime.timestamp) <= Number(startTime.timestamp)) {
+    endTime = { timestamp: String(Number(startTime.timestamp) + 3600) };
+  } else if (ev.all_day && endTime.date <= startTime.date) {
+    const nextDay = new Date(Date.parse(startTime.date + "T00:00:00Z") + 86400 * 1000);
+    endTime = { date: nextDay.toISOString().slice(0, 10) };
+  }
+
+  const payload = {
+    summary: ev.title,
+    description: ev.description || "",
+    start_time: startTime,
+    end_time: endTime,
+    location: ev.location ? { name: ev.location } : undefined,
+  };
+
+  if (ev.lark_event_id) {
+    const resp = await fetch(
+      `${base}/open-apis/calendar/v4/calendars/${calId}/events/${encodeURIComponent(ev.lark_event_id)}`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data.code === 0) {
+      return ev.lark_event_id;
+    }
+    throw new Error(`Lark update failed: ${data.msg || resp.status}`);
+  } else {
+    const resp = await fetch(`${base}/open-apis/calendar/v4/calendars/${calId}/events`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    const newId = data && data.data && data.data.event && data.data.event.event_id;
+    if (resp.ok && data.code === 0 && newId) {
+      return String(newId);
+    }
+    throw new Error(`Lark create failed: ${data.msg || resp.status}`);
+  }
+}
+
+async function deleteEventFromLark(env, larkEventId) {
+  if (!isLarkConfigured(env) || !larkEventId) return;
+  const token = await getLarkTenantToken(env);
+  const base = getLarkBaseUrl(env);
+  const calId = encodeURIComponent(String(env.LARK_CALENDAR_ID).trim());
+  await fetch(
+    `${base}/open-apis/calendar/v4/calendars/${calId}/events/${encodeURIComponent(larkEventId)}`,
+    {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+}
+
+async function handleCalendarApi(request, env, db, url, cors) {
+  const method = request.method;
+  const pathname = url.pathname;
+  const nowIso = new Date().toISOString();
+
+  // GET /api/calendar/events?from=YYYY-MM-DD&to=YYYY-MM-DD
+  if (pathname === "/api/calendar/events" && method === "GET") {
+    const from = (url.searchParams.get("from") || "").trim();
+    const to = (url.searchParams.get("to") || "").trim();
+    let res;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      res = await db
+        .prepare(
+          "SELECT * FROM calendar_events WHERE substr(start_at,1,10) >= ?1 AND substr(start_at,1,10) <= ?2 ORDER BY start_at ASC"
+        )
+        .bind(from, to)
+        .all();
+    } else {
+      res = await db
+        .prepare("SELECT * FROM calendar_events ORDER BY start_at ASC")
+        .all();
+    }
+    return jsonResponse({ events: (res.results || []).map(rowToEvent) }, 200, cors);
+  }
+
+  // POST /api/calendar/events
+  if (pathname === "/api/calendar/events" && method === "POST") {
+    const body = await request.json();
+    const title = String(body.title || "").trim();
+    const start_at = String(body.start_at || "").trim();
+    if (!title || !start_at) {
+      return jsonResponse({ error: "title and start_at are required" }, 400, cors);
+    }
+    const id = String(body.id || crypto.randomUUID()).trim();
+    const description = typeof body.description === "string" ? body.description.slice(0, 10000) : "";
+    const location = typeof body.location === "string" ? body.location.slice(0, 300) : "";
+    const all_day = body.all_day ? 1 : 0;
+    const end_at = body.end_at ? String(body.end_at).trim() : null;
+    const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || "")) ? String(body.color) : "#58a6ff";
+    let lark_event_id = body.lark_event_id ? String(body.lark_event_id).trim() : null;
+    let lark_calendar_id = lark_event_id ? String(env.LARK_CALENDAR_ID || "").trim() || null : null;
+    let larkWarning = null;
+
+    if (body.syncToLark !== false && isLarkConfigured(env)) {
+      try {
+        lark_event_id = await pushEventToLark(env, {
+          title,
+          description,
+          location,
+          start_at,
+          end_at,
+          all_day: Boolean(all_day),
+          lark_event_id,
+        });
+        lark_calendar_id = String(env.LARK_CALENDAR_ID || "").trim() || null;
+      } catch (err) {
+        larkWarning = String((err && err.message) || err);
+      }
+    }
+
+    await db
+      .prepare(
+        `INSERT INTO calendar_events
+          (id, title, description, location, start_at, end_at, all_day, color, lark_event_id, lark_calendar_id, source, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+         ON CONFLICT(id) DO UPDATE SET
+           title = excluded.title,
+           description = excluded.description,
+           location = excluded.location,
+           start_at = excluded.start_at,
+           end_at = excluded.end_at,
+           all_day = excluded.all_day,
+           color = excluded.color,
+           lark_event_id = COALESCE(excluded.lark_event_id, calendar_events.lark_event_id),
+           lark_calendar_id = COALESCE(excluded.lark_calendar_id, calendar_events.lark_calendar_id),
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        id,
+        title,
+        description,
+        location,
+        start_at,
+        end_at,
+        all_day,
+        color,
+        lark_event_id,
+        lark_calendar_id,
+        body.source === "lark" ? "lark" : "local",
+        String(body.created_at || nowIso),
+        nowIso
+      )
+      .run();
+
+    const row = await db.prepare("SELECT * FROM calendar_events WHERE id = ?1").bind(id).first();
+    return jsonResponse({ event: rowToEvent(row), larkWarning }, 201, cors);
+  }
+
+  // Item routes: /api/calendar/events/:id
+  const idMatch = pathname.match(/^\/api\/calendar\/events\/([^/]+)$/);
+  if (idMatch) {
+    const id = decodeURIComponent(idMatch[1]);
+
+    if (method === "PATCH" || method === "PUT") {
+      const existing = await db.prepare("SELECT * FROM calendar_events WHERE id = ?1").bind(id).first();
+      if (!existing) {
+        return jsonResponse({ error: "Event not found" }, 404, cors);
+      }
+      const body = await request.json();
+      const title = body.title !== undefined ? String(body.title).trim() : existing.title;
+      if (!title) return jsonResponse({ error: "title cannot be empty" }, 400, cors);
+      const description =
+        body.description !== undefined
+          ? String(body.description || "").slice(0, 10000)
+          : existing.description;
+      const location =
+        body.location !== undefined
+          ? String(body.location || "").slice(0, 300)
+          : existing.location;
+      const start_at = body.start_at !== undefined ? String(body.start_at).trim() : existing.start_at;
+      const end_at = body.end_at !== undefined ? (body.end_at ? String(body.end_at).trim() : null) : existing.end_at;
+      const all_day = body.all_day !== undefined ? (body.all_day ? 1 : 0) : existing.all_day;
+      const color =
+        body.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(body.color))
+          ? String(body.color)
+          : existing.color;
+      let lark_event_id = existing.lark_event_id || null;
+      let larkWarning = null;
+
+      if (body.syncToLark !== false && isLarkConfigured(env)) {
+        try {
+          lark_event_id = await pushEventToLark(env, {
+            title,
+            description,
+            location,
+            start_at,
+            end_at,
+            all_day: Boolean(all_day),
+            lark_event_id,
+          });
+        } catch (err) {
+          larkWarning = String((err && err.message) || err);
+        }
+      }
+
+      await db
+        .prepare(
+          `UPDATE calendar_events
+           SET title = ?1, description = ?2, location = ?3, start_at = ?4, end_at = ?5,
+               all_day = ?6, color = ?7, lark_event_id = ?8, updated_at = ?9
+           WHERE id = ?10`
+        )
+        .bind(title, description, location, start_at, end_at, all_day, color, lark_event_id, nowIso, id)
+        .run();
+
+      const updated = await db.prepare("SELECT * FROM calendar_events WHERE id = ?1").bind(id).first();
+      return jsonResponse({ event: rowToEvent(updated), larkWarning }, 200, cors);
+    }
+
+    if (method === "DELETE") {
+      const existing = await db.prepare("SELECT * FROM calendar_events WHERE id = ?1").bind(id).first();
+      if (existing && existing.lark_event_id && isLarkConfigured(env)) {
+        try {
+          await deleteEventFromLark(env, existing.lark_event_id);
+        } catch {
+          // Best-effort remote delete
+        }
+      }
+      await db.prepare("DELETE FROM calendar_events WHERE id = ?1").bind(id).run();
+      return jsonResponse({ ok: true, id }, 200, cors);
+    }
+  }
+
+  return jsonResponse({ error: "Not found" }, 404, cors);
+}
+
+async function handleLarkApi(request, env, pathname, cors) {
+  if (pathname === "/api/lark/status" && request.method === "GET") {
+    return jsonResponse(
+      {
+        configured: isLarkConfigured(env),
+        hasAppId: Boolean(String(env.LARK_APP_ID || "").trim()),
+        hasAppSecret: Boolean(String(env.LARK_APP_SECRET || "").trim()),
+        hasCalendarId: Boolean(String(env.LARK_CALENDAR_ID || "").trim()),
+        baseUrl: getLarkBaseUrl(env),
+      },
+      200,
+      cors
+    );
+  }
+
+  if (pathname === "/api/lark/sync" && request.method === "POST") {
+    if (!isLarkConfigured(env)) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: "Lark API secrets are not configured (LARK_APP_ID, LARK_APP_SECRET, LARK_CALENDAR_ID)",
+        },
+        400,
+        cors
+      );
+    }
+    if (!env.TASKS_DB) {
+      return jsonResponse({ error: "TASKS_DB D1 binding is not configured" }, 500, cors);
+    }
+
+    const token = await getLarkTenantToken(env);
+    const base = getLarkBaseUrl(env);
+    const calIdRaw = String(env.LARK_CALENDAR_ID).trim();
+    const calId = encodeURIComponent(calIdRaw);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const startSec = nowSec - 30 * 86400; // past 30 days
+    const endSec = nowSec + 120 * 86400;  // next 120 days
+
+    const listResp = await fetch(
+      `${base}/open-apis/calendar/v4/calendars/${calId}/events?start_time=${startSec}&end_time=${endSec}&page_size=200`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const listData = await listResp.json().catch(() => ({}));
+    if (!listResp.ok || listData.code !== 0) {
+      return jsonResponse(
+        { ok: false, error: `Lark list failed: ${listData.msg || listResp.status}` },
+        502,
+        cors
+      );
+    }
+
+    const items = (listData.data && Array.isArray(listData.data.items) && listData.data.items) || [];
+    const nowIso = new Date().toISOString();
+    let pulled = 0;
+    for (const item of items) {
+      if (!item || item.status === "cancelled" || !item.event_id) continue;
+      const st = fromLarkTime(item.start_time);
+      const en = fromLarkTime(item.end_time);
+      if (!st.value) continue;
+      const id = `lark-${item.event_id}`;
+      const title = String(item.summary || "(無題)").trim();
+      const description = String(item.description || "");
+      const location = (item.location && item.location.name) ? String(item.location.name) : "";
+      await env.TASKS_DB
+        .prepare(
+          `INSERT INTO calendar_events
+            (id, title, description, location, start_at, end_at, all_day, color, lark_event_id, lark_calendar_id, source, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'lark', ?11, ?12)
+           ON CONFLICT(id) DO UPDATE SET
+             title = excluded.title,
+             description = excluded.description,
+             location = excluded.location,
+             start_at = excluded.start_at,
+             end_at = excluded.end_at,
+             all_day = excluded.all_day,
+             updated_at = excluded.updated_at`
+        )
+        .bind(
+          id,
+          title,
+          description,
+          location,
+          st.value,
+          en.value,
+          st.allDay ? 1 : 0,
+          "#a371f7",
+          String(item.event_id),
+          calIdRaw,
+          nowIso,
+          nowIso
+        )
+        .run();
+      pulled++;
+    }
+
+    // Push local-only events (not yet linked to Lark)
+    const unsynced = await env.TASKS_DB
+      .prepare("SELECT * FROM calendar_events WHERE lark_event_id IS NULL ORDER BY start_at ASC LIMIT 50")
+      .all();
+    let pushed = 0;
+    for (const row of unsynced.results || []) {
+      try {
+        const larkId = await pushEventToLark(env, rowToEvent(row));
+        if (larkId) {
+          await env.TASKS_DB
+            .prepare("UPDATE calendar_events SET lark_event_id = ?1, lark_calendar_id = ?2, updated_at = ?3 WHERE id = ?4")
+            .bind(larkId, calIdRaw, nowIso, row.id)
+            .run();
+          pushed++;
+        }
+      } catch {
+        // Continue syncing remaining events
+      }
+    }
+
+    const all = await env.TASKS_DB.prepare("SELECT * FROM calendar_events ORDER BY start_at ASC").all();
+    return jsonResponse(
+      { ok: true, pulled, pushed, events: (all.results || []).map(rowToEvent) },
+      200,
+      cors
+    );
+  }
+
+  return jsonResponse({ error: "Not found" }, 404, cors);
+}
+
 

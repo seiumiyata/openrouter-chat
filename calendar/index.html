@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>CAL-98 — カレンダー・スケジュール</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="../icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="../icons/icon-192.png" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- Login Overlay -->
+  <div id="login-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="login-title">
+    <form id="login-form" class="modal-card">
+      <h1 id="login-title" class="login-title">CAL-98</h1>
+      <p class="muted">クラウド同期（Cloudflare D1 / Lark連携）に接続します。TASK-98と同じパスコードを入力してください。</p>
+      <input id="login-token" type="password" autocomplete="current-password" placeholder="パスコードを入力..." required />
+      <div id="login-error" class="error-text hidden"></div>
+      <div class="modal-actions">
+        <button type="submit" class="btn primary">ログイン</button>
+        <button type="button" id="login-offline-btn" class="btn ghost">ローカルのみで使用</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <span class="brand">CAL-98</span>
+        <span id="sync-badge" class="sync-badge offline">ローカル</span>
+        <span id="lark-badge" class="sync-badge lark-off" title="Lark連携状態">Lark未設定</span>
+      </div>
+
+      <nav class="desktop-tabs" aria-label="表示切替">
+        <button class="tab-btn active" data-view="month">月 (m)</button>
+        <button class="tab-btn" data-view="week">週 (w)</button>
+        <button class="tab-btn" data-view="agenda">予定一覧 (a)</button>
+      </nav>
+
+      <div class="top-actions">
+        <button id="btn-new" class="btn small primary" title="新規予定 (n)">＋ 予定</button>
+        <button id="btn-lark-sync" class="icon-btn" title="Lark双方向同期 (s)" aria-label="Lark同期">⇄</button>
+        <button id="btn-lark-setup" class="icon-btn" title="Lark連携設定ガイド" aria-label="Lark設定">L</button>
+        <button id="btn-sync" class="icon-btn" title="D1再読込" aria-label="再読込">↻</button>
+        <a href="../tasks/" class="icon-btn" title="TASK-98へ移動" aria-label="TASK-98">✓</a>
+        <a href="../" class="icon-btn" title="PC-98アプリへ戻る" aria-label="PC-98アプリへ戻る">98</a>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <div class="cal-toolbar">
+        <div class="nav-group">
+          <button id="btn-prev" class="btn small ghost" title="前へ (←)">◀</button>
+          <button id="btn-today" class="btn small" title="今日へ (t)">今日</button>
+          <button id="btn-next" class="btn small ghost" title="次へ (→)">▶</button>
+          <h1 id="period-label" class="period-label"></h1>
+        </div>
+        <div class="filter-group">
+          <label class="chip-toggle">
+            <input id="toggle-tasks" type="checkbox" checked />
+            <span>TASK-98の予定タスクを表示</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Month View -->
+      <section id="view-month" class="view-section">
+        <div class="weekday-header">
+          <div class="sun">日</div><div>月</div><div>火</div><div>水</div><div>木</div><div>金</div><div class="sat">土</div>
+        </div>
+        <div id="month-grid" class="month-grid"></div>
+      </section>
+
+      <!-- Week View -->
+      <section id="view-week" class="view-section hidden">
+        <div id="week-grid" class="week-grid"></div>
+      </section>
+
+      <!-- Agenda View -->
+      <section id="view-agenda" class="view-section hidden">
+        <div id="agenda-list" class="agenda-list"></div>
+      </section>
+    </main>
+
+    <!-- Mobile Bottom Tabs -->
+    <nav class="bottom-tabs" aria-label="モバイルタブ">
+      <button class="btab-btn active" data-view="month"><span>▦</span><span class="btab-label">月</span></button>
+      <button class="btab-btn" data-view="week"><span>▥</span><span class="btab-label">週</span></button>
+      <button class="btab-btn" data-view="agenda"><span>☰</span><span class="btab-label">一覧</span></button>
+    </nav>
+  </div>
+
+  <!-- Event Create / Edit Modal -->
+  <div id="event-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="event-modal-title">
+    <form id="event-form" class="modal-card wide">
+      <h2 id="event-modal-title">予定を追加</h2>
+      <label class="field">
+        <span>タイトル</span>
+        <input id="ev-title" type="text" placeholder="例: 定例MTG / 歯医者 / 出張" required />
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>開始</span>
+          <input id="ev-start" type="datetime-local" required />
+        </label>
+        <label class="field">
+          <span>終了</span>
+          <input id="ev-end" type="datetime-local" />
+        </label>
+      </div>
+      <div class="inline-checks">
+        <label class="chip-toggle">
+          <input id="ev-allday" type="checkbox" />
+          <span>終日イベント</span>
+        </label>
+        <label class="chip-toggle">
+          <input id="ev-lark" type="checkbox" checked />
+          <span>Larkにも同期</span>
+        </label>
+      </div>
+      <label class="field">
+        <span>場所 / 会議URL</span>
+        <input id="ev-location" type="text" placeholder="例: 第1会議室 / Lark VC" />
+      </label>
+      <label class="field">
+        <span>メモ</span>
+        <textarea id="ev-desc" rows="3" placeholder="議題・詳細メモ..."></textarea>
+      </label>
+      <div class="field">
+        <span>カラー</span>
+        <div id="color-picker" class="color-picker">
+          <button type="button" class="color-dot active" data-color="#58a6ff" style="background:#58a6ff"></button>
+          <button type="button" class="color-dot" data-color="#a371f7" style="background:#a371f7"></button>
+          <button type="button" class="color-dot" data-color="#3fb950" style="background:#3fb950"></button>
+          <button type="button" class="color-dot" data-color="#d29922" style="background:#d29922"></button>
+          <button type="button" class="color-dot" data-color="#f85149" style="background:#f85149"></button>
+          <button type="button" class="color-dot" data-color="#f778ba" style="background:#f778ba"></button>
+        </div>
+      </div>
+      <div id="ev-meta" class="muted small"></div>
+      <div class="modal-actions">
+        <button type="submit" class="btn primary">保存</button>
+        <button type="button" id="ev-delete" class="btn danger hidden">削除</button>
+        <button type="button" id="ev-cancel" class="btn ghost">キャンセル (Esc)</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Lark Setup Guide Modal -->
+  <div id="lark-modal" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <h2>Lark カレンダー双方向連携ガイド</h2>
+      <div id="lark-status-detail" class="status-box"></div>
+      <ol class="guide-steps">
+        <li>Lark Developer Console で <strong>Custom App（自社アプリ）</strong> を作成し、権限 <code>calendar:calendar</code> を付与して公開します。</li>
+        <li>対象カレンダーの <strong>Calendar ID</strong>（カレンダー設定で確認）を取得し、作成したアプリにカレンダー閲覧/編集権限を共有します。</li>
+        <li>Cloudflare Worker（<code>worker/</code>）に以下の Secrets を登録します：</li>
+      </ol>
+      <pre class="code-block">cd worker
+npx wrangler secret put LARK_APP_ID
+npx wrangler secret put LARK_APP_SECRET
+npx wrangler secret put LARK_CALENDAR_ID
+# 中国版(Feishu)を使う場合のみ:
+npx wrangler secret put LARK_BASE_URL   # https://open.feishu.cn</pre>
+      <p class="muted small">Secrets は Cloudflare 側に安全に保存され、ブラウザや GitHub には一切露出しません。登録後、画面右上の <strong>⇄</strong> ボタン（または <code>s</code> キー）で双方向同期できます。</p>
+      <div class="modal-actions">
+        <button type="button" id="lark-modal-sync" class="btn primary">今すぐ同期テスト</button>
+        <button type="button" id="lark-modal-close" class="btn ghost">閉じる (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

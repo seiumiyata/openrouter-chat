@@ -684,6 +684,19 @@ mod app {
         );
         buf.put_field(16, 12, 56, &tline, tfg, tbg);
 
+        let cal_selected = state.menu_idx == MENU_ITEMS.len() + 1;
+        let (cfg, cbg) = if cal_selected {
+            (Color::Black, Color::Cyan)
+        } else {
+            (Color::Yellow, Color::Black)
+        };
+        let cmarker = if cal_selected { ">" } else { " " };
+        let cline = format!(
+            " {cmarker} {}  カレンダー・予定 (D1 / Lark連携)",
+            pad_right_cols("7. CAL-98", 18)
+        );
+        buf.put_field(17, 12, 56, &cline, cfg, cbg);
+
         buf.draw_box(
             19,
             10,
@@ -2846,7 +2859,7 @@ mod app {
 
         // Main menu screen
         if screen == ScreenId::Menu {
-            let menu_total = MENU_ITEMS.len() + 1; // +1 for 6. TASK-98 PWA
+            let menu_total = MENU_ITEMS.len() + 2; // +1 for 6. TASK-98 PWA, +1 for 7. CAL-98 PWA
             match key.as_str() {
                 "ArrowUp" | "k" => {
                     ev.prevent_default();
@@ -2877,8 +2890,10 @@ mod app {
                     let idx = state.borrow().menu_idx;
                     if let Some((_, _, target)) = MENU_ITEMS.get(idx) {
                         navigate_to(state, *target);
-                    } else {
+                    } else if idx == MENU_ITEMS.len() {
                         let _ = js_sys::eval("window.location.href='./tasks/'");
+                    } else {
+                        let _ = js_sys::eval("window.location.href='./calendar/'");
                     }
                 }
                 "1" | "2" | "3" | "4" | "5" => {
@@ -2894,6 +2909,11 @@ mod app {
                     ev.prevent_default();
                     state.borrow_mut().menu_idx = MENU_ITEMS.len();
                     let _ = js_sys::eval("window.location.href='./tasks/'");
+                }
+                "7" => {
+                    ev.prevent_default();
+                    state.borrow_mut().menu_idx = MENU_ITEMS.len() + 1;
+                    let _ = js_sys::eval("window.location.href='./calendar/'");
                 }
                 _ => {}
             }
