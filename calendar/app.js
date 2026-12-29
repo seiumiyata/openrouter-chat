@@ -956,10 +956,20 @@
 
       const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName);
       if (e.key === 'Escape') {
-        closeEventModal();
-        closeAiModal();
-        $('lark-modal').classList.add('hidden');
-        $('help-modal').classList.add('hidden');
+        const hasModal =
+          !$('event-modal').classList.contains('hidden') ||
+          !$('ai-modal').classList.contains('hidden') ||
+          !$('lark-modal').classList.contains('hidden') ||
+          !$('help-modal').classList.contains('hidden');
+        if (hasModal) {
+          closeEventModal();
+          closeAiModal();
+          $('lark-modal').classList.add('hidden');
+          $('help-modal').classList.add('hidden');
+        } else if ($('login-overlay').classList.contains('hidden')) {
+          e.preventDefault();
+          window.location.href = '../';
+        }
         return;
       }
       if (inInput || anyModalOpen()) return;

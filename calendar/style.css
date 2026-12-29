@@ -826,6 +826,11 @@ body.theme-pc98 .ai-slot-time {
 
 /* Persistent PC-98 Function Key Bar */
 .fkey-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 4px;
@@ -888,6 +893,12 @@ body.theme-pc98 .fkey.active .fk-num {
   color: #000000;
 }
 @media (max-width: 640px) {
+  .app-shell {
+    padding-bottom: calc(122px + var(--safe-bottom));
+  }
+  .bottom-tabs {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+  }
   .fkey-bar {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
