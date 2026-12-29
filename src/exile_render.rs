@@ -44,6 +44,20 @@ pub fn draw_exile98(g: &Exile98, ctx: &CanvasRenderingContext2d, sprites: &Sprit
     let tx1 = ((cam_x + VIEW_W) / TILE).ceil().min(g.map.width as f64) as usize;
     let ty1 = ((cam_y + VIEW_H) / TILE).ceil().min(g.map.height as f64) as usize;
 
+    let bg_img = match g.map.kind {
+        ZoneKind::Camp => &sprites.exile_bg_camp,
+        ZoneKind::Ruins => &sprites.exile_bg_ruins,
+        ZoneKind::CrystalCave => &sprites.exile_bg_crystal,
+        ZoneKind::ObsidianForge => &sprites.exile_bg_obsidian,
+        ZoneKind::AtlasMap => &sprites.exile_bg_atlas,
+    };
+    let bg_loaded = bg_img.complete() && bg_img.natural_width() > 0;
+    let bg_nat_w = bg_img.natural_width().max(1) as f64;
+    let bg_nat_h = bg_img.natural_height().max(1) as f64;
+    let tiles_per_tex = 8.0; // 8 tiles per 256px seamless tile = crisp world detail
+    let sub_w = bg_nat_w / tiles_per_tex;
+    let sub_h = bg_nat_h / tiles_per_tex;
+
     for ty in ty0..ty1 {
         for tx in tx0..tx1 {
             let sx = tx as f64 * TILE - cam_x;
@@ -54,39 +68,71 @@ pub fn draw_exile98(g: &Exile98, ctx: &CanvasRenderingContext2d, sprites: &Sprit
                 ctx.fill_rect(sx, sy, TILE + 0.5, TILE + 0.5);
                 continue;
             }
-            match g.map.tile(tx as i32, ty as i32) {
+            let tile = g.map.tile(tx as i32, ty as i32);
+            match tile {
                 Tile::Wall => {
                     ctx.set_fill_style_str(pal.wall_top);
-                    ctx.fill_rect(sx, sy, TILE + 0.5, TILE * 0.68);
+                    ctx.fill_rect(sx, sy, TILE + 0.5, TILE * 0.66);
+                    // Subtle top highlight lip
+                    ctx.set_fill_style_str("rgba(255,255,255,0.06)");
+                    ctx.fill_rect(sx, sy, TILE + 0.5, 2.0);
                     ctx.set_fill_style_str(pal.wall_front);
-                    ctx.fill_rect(sx, sy + TILE * 0.68, TILE + 0.5, TILE * 0.34);
+                    ctx.fill_rect(sx, sy + TILE * 0.66, TILE + 0.5, TILE * 0.36);
+                    // Masonry vertical seam hint
+                    ctx.set_fill_style_str("rgba(0,0,0,0.28)");
+                    let seam_x = sx + ((tx * 17 + ty * 9) % 24) as f64 + 6.0;
+                    ctx.fill_rect(seam_x, sy + TILE * 0.66, 1.5, TILE * 0.34);
+                    // Top bevel edge between wall cap and front face
+                    ctx.set_fill_style_str("rgba(0,0,0,0.38)");
+                    ctx.fill_rect(sx, sy + TILE * 0.65, TILE + 0.5, 2.0);
                 }
-                Tile::Floor => {
-                    ctx.set_fill_style_str(pal.floor_a);
-                    ctx.fill_rect(sx, sy, TILE + 0.5, TILE + 0.5);
-                    ctx.set_fill_style_str("rgba(255,255,255,0.03)");
-                    ctx.fill_rect(sx + 2.0, sy + 2.0, TILE - 4.0, 1.0);
-                }
-                Tile::FloorAlt => {
-                    ctx.set_fill_style_str(pal.floor_b);
-                    ctx.fill_rect(sx, sy, TILE + 0.5, TILE + 0.5);
-                }
-                Tile::CampStone => {
-                    ctx.set_fill_style_str(pal.camp_stone);
-                    ctx.fill_rect(sx, sy, TILE + 0.5, TILE + 0.5);
-                    ctx.set_stroke_style_str("rgba(0,0,0,0.22)");
-                    ctx.stroke_rect(sx + 0.5, sy + 0.5, TILE - 1.0, TILE - 1.0);
-                }
-                Tile::GlowAccent => {
-                    ctx.set_fill_style_str(pal.floor_a);
-                    ctx.fill_rect(sx, sy, TILE + 0.5, TILE + 0.5);
-                    let pulse = 0.25 + 0.14 * (g.time * 3.0 + tx as f64).sin();
-                    ctx.set_fill_style_str(pal.accent);
-                    ctx.set_global_alpha(pulse);
-                    ctx.begin_path();
-                    let _ = ctx.arc(sx + TILE * 0.5, sy + TILE * 0.5, 9.0, 0.0, std::f64::consts::TAU);
-                    ctx.fill();
-                    ctx.set_global_alpha(1.0);
+                Tile::Floor | Tile::FloorAlt | Tile::CampStone | Tile::GlowAccent => {
+                    if bg_loaded {
+                        let u = ((tx % 8) as f64) * sub_w;
+                        let v = ((ty % 8) as f64) * sub_h;
+                        let _ = SpriteBank::draw_tile_subrect(
+                            ctx, bg_img, u, v, sub_w, sub_h, sx, sy, TILE + 0.6, TILE + 0.6,
+                        );
+                        if tile == Tile::FloorAlt {
+                            ctx.set_fill_style_str("rgba(0,0,0,0.16)");
+                            ctx.fill_rect(sx, sy, TILE + 0.5, TILE + 0.5);
+                        } else if tile == Tile::CampStone {
+                            ctx.set_fill_style_str("rgba(255,220,165,0.08)");
+                            ctx.fill_rect(sx, sy, TILE + 0.5, TILE + 0.5);
+                            ctx.set_stroke_style_str("rgba(0,0,0,0.20)");
+                            ctx.stroke_rect(sx + 0.5, sy + 0.5, TILE - 1.0, TILE - 1.0);
+                        }
+                    } else {
+                        let fill = match tile {
+                            Tile::FloorAlt => pal.floor_b,
+                            Tile::CampStone => pal.camp_stone,
+                            _ => pal.floor_a,
+                        };
+                        ctx.set_fill_style_str(fill);
+                        ctx.fill_rect(sx, sy, TILE + 0.5, TILE + 0.5);
+                    }
+                    // Soft ambient occlusion shadow cast by wall immediately north
+                    if ty > 0 && g.map.tile(tx as i32, ty as i32 - 1) == Tile::Wall {
+                        ctx.set_fill_style_str("rgba(0,0,0,0.36)");
+                        ctx.fill_rect(sx, sy, TILE + 0.5, 9.0);
+                        ctx.set_fill_style_str("rgba(0,0,0,0.16)");
+                        ctx.fill_rect(sx, sy + 9.0, TILE + 0.5, 6.0);
+                    }
+                    if tile == Tile::GlowAccent {
+                        let pulse = 0.25 + 0.14 * (g.time * 3.0 + tx as f64).sin();
+                        ctx.set_fill_style_str(pal.accent);
+                        ctx.set_global_alpha(pulse);
+                        ctx.begin_path();
+                        let _ = ctx.arc(
+                            sx + TILE * 0.5,
+                            sy + TILE * 0.5,
+                            10.0,
+                            0.0,
+                            std::f64::consts::TAU,
+                        );
+                        ctx.fill();
+                        ctx.set_global_alpha(1.0);
+                    }
                 }
             }
         }
@@ -230,19 +276,34 @@ pub fn draw_exile98(g: &Exile98, ctx: &CanvasRenderingContext2d, sprites: &Sprit
         }
 
         let img = match e.archetype {
-            EnemyArchetype::Blight => &sprites.arpg_slime,
-            EnemyArchetype::Knight => &sprites.arpg_knight,
-            EnemyArchetype::Cultist => &sprites.arpg_mage,
-            EnemyArchetype::Golem => &sprites.wiz_skeleton,
-            EnemyArchetype::Boss => &sprites.arpg_boss,
+            EnemyArchetype::Blight => &sprites.exile_blight,
+            EnemyArchetype::Knight => &sprites.exile_knight,
+            EnemyArchetype::Cultist => &sprites.exile_cultist,
+            EnemyArchetype::Golem => &sprites.exile_golem,
+            EnemyArchetype::Boss => &sprites.exile_boss,
         };
-        let sz = e.radius * 2.5;
-        let drawn = SpriteBank::draw_sprite(ctx, img, sx, sy + e.radius * 0.75, sz, sz, false);
+        let sz = match e.archetype {
+            EnemyArchetype::Boss => e.radius * 3.1,
+            EnemyArchetype::Golem => e.radius * 2.9,
+            _ => e.radius * 2.8,
+        };
+        let bob = (g.time * 4.5 + e.home_x * 0.07 + e.home_y * 0.13).sin() * 1.8;
+        let flip_x = g.px < e.x;
+        let drawn = SpriteBank::draw_sprite_ex(ctx, img, sx, sy + e.radius * 0.85 + bob, sz, sz, flip_x);
         if !drawn {
             ctx.set_fill_style_str(if e.hit_flash > 0.0 { "#ffffff" } else { "#d65a4f" });
             ctx.begin_path();
             let _ = ctx.arc(sx, sy, e.radius, 0.0, std::f64::consts::TAU);
             ctx.fill();
+        } else if e.hit_flash > 0.0 {
+            ctx.save();
+            let _ = ctx.set_global_composite_operation("lighter");
+            ctx.set_global_alpha(0.45);
+            ctx.set_fill_style_str("#fff2d6");
+            ctx.begin_path();
+            let _ = ctx.arc(sx, sy - 2.0, e.radius * 0.95, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            ctx.restore();
         }
         if e.stunned_t > 0.0 {
             ctx.set_fill_style_str("#ffe066");
@@ -289,21 +350,33 @@ pub fn draw_exile98(g: &Exile98, ctx: &CanvasRenderingContext2d, sprites: &Sprit
     // Player
     let psx = g.px - cam_x;
     let psy = g.py - cam_y;
-    ctx.set_fill_style_str("rgba(0,0,0,0.42)");
+    ctx.set_fill_style_str("rgba(0,0,0,0.44)");
     ctx.begin_path();
-    let _ = ctx.ellipse(psx, psy + 11.0, 14.0, 6.0, 0.0, 0.0, std::f64::consts::TAU);
+    let _ = ctx.ellipse(psx, psy + 12.0, 15.0, 6.5, 0.0, 0.0, std::f64::consts::TAU);
     ctx.fill();
     if g.es > 1.0 {
         ctx.set_stroke_style_str("rgba(102,217,255,0.55)");
         ctx.set_line_width(2.0);
         ctx.begin_path();
-        let _ = ctx.arc(psx, psy, 20.0, 0.0, std::f64::consts::TAU);
+        let _ = ctx.arc(psx, psy, 21.0, 0.0, std::f64::consts::TAU);
         ctx.stroke();
     }
     if g.roll_timer > 0.0 {
         ctx.set_global_alpha(0.55);
     }
-    let pdrawn = SpriteBank::draw_sprite(ctx, &sprites.arpg_hero, psx, psy + 14.0, 42.0, 42.0, false);
+    let hero_img = match g.class {
+        CharClass::Warrior => &sprites.exile_warrior,
+        CharClass::Ranger => &sprites.exile_ranger,
+        CharClass::Sorceress => &sprites.exile_sorceress,
+    };
+    let moving = g.input.up || g.input.down || g.input.left || g.input.right;
+    let pbob = if moving {
+        (g.time * 13.0).sin().abs() * -3.5
+    } else {
+        (g.time * 2.8).sin() * 1.2
+    };
+    let pflip = g.fx < -0.15;
+    let pdrawn = SpriteBank::draw_sprite_ex(ctx, hero_img, psx, psy + 16.0 + pbob, 48.0, 48.0, pflip);
     if !pdrawn {
         ctx.set_fill_style_str(g.class.accent());
         ctx.begin_path();
@@ -316,26 +389,136 @@ pub fn draw_exile98(g: &Exile98, ctx: &CanvasRenderingContext2d, sprites: &Sprit
     ctx.set_stroke_style_str(g.class.accent());
     ctx.set_line_width(2.0);
     ctx.begin_path();
-    ctx.move_to(psx + g.fx * 15.0, psy + g.fy * 15.0);
-    ctx.line_to(psx + g.fx * 24.0, psy + g.fy * 24.0);
+    ctx.move_to(psx + g.fx * 17.0, psy + g.fy * 17.0);
+    ctx.line_to(psx + g.fx * 26.0, psy + g.fy * 26.0);
     ctx.stroke();
 
-    // Slash / Ring FX
+    // Animated Slash / Ring VFX (Flux.1 Schnell alpha-keyed sprites w/ additive blend)
     for s in &g.slashes {
         let sx = s.x - cam_x;
         let sy = s.y - cam_y;
-        let a = (s.timer / s.max_timer).clamp(0.0, 1.0);
-        ctx.set_global_alpha(a);
-        ctx.set_stroke_style_str(s.color);
-        ctx.set_line_width(if s.is_ring { 5.0 } else { 7.0 });
-        ctx.begin_path();
+        let a = (s.timer / s.max_timer).clamp(0.0, 1.0); // 1 -> 0
+        let prog = 1.0 - a; // 0 -> 1
+        let ease = 1.0 - (1.0 - prog) * (1.0 - prog); // fast snap out
+
         if s.is_ring {
-            let _ = ctx.arc(sx, sy, s.radius * (1.15 - a * 0.45), 0.0, std::f64::consts::TAU);
+            let diam = s.radius * (1.55 + ease * 0.72);
+            let drawn = if s.color == "#7bed9f" {
+                // Whirlwind: counter-rotating dual slash crescents + ring aura
+                let r1 = SpriteBank::draw_vfx_rotated(
+                    ctx,
+                    &sprites.exile_slash_frost,
+                    sx,
+                    sy,
+                    diam,
+                    diam,
+                    s.angle + prog * 3.8,
+                    a * 0.92,
+                );
+                let _ = SpriteBank::draw_vfx_rotated(
+                    ctx,
+                    &sprites.exile_slash_arc,
+                    sx,
+                    sy,
+                    diam * 0.90,
+                    diam * 0.90,
+                    s.angle + std::f64::consts::PI + prog * 3.8,
+                    a * 0.80,
+                );
+                r1
+            } else if s.color == "#66d9ff" {
+                // Frost Nova: expanding arcane ring + spinning frost crescent
+                let r1 = SpriteBank::draw_vfx_rotated(
+                    ctx,
+                    &sprites.exile_ring_nova,
+                    sx,
+                    sy,
+                    diam,
+                    diam,
+                    prog * 1.4,
+                    a * 0.95,
+                );
+                let _ = SpriteBank::draw_vfx_rotated(
+                    ctx,
+                    &sprites.exile_slash_frost,
+                    sx,
+                    sy,
+                    diam * 0.85,
+                    diam * 0.85,
+                    -prog * 2.6,
+                    a * 0.75,
+                );
+                r1
+            } else {
+                // Ground Slam / telegraph burst: expanding fiery nova ring
+                let r1 = SpriteBank::draw_vfx_rotated(
+                    ctx,
+                    &sprites.exile_ring_nova,
+                    sx,
+                    sy,
+                    diam,
+                    diam,
+                    prog * 0.9,
+                    a * 0.92,
+                );
+                let _ = SpriteBank::draw_vfx_rotated(
+                    ctx,
+                    &sprites.exile_slash_cleave,
+                    sx,
+                    sy,
+                    diam * 0.88,
+                    diam * 0.88,
+                    -prog * 1.6,
+                    a * 0.65,
+                );
+                r1
+            };
+            if !drawn {
+                ctx.set_global_alpha(a);
+                ctx.set_stroke_style_str(s.color);
+                ctx.set_line_width(5.0);
+                ctx.begin_path();
+                let _ = ctx.arc(sx, sy, s.radius * (1.15 - a * 0.45), 0.0, std::f64::consts::TAU);
+                ctx.stroke();
+                ctx.set_global_alpha(1.0);
+            }
         } else {
-            let _ = ctx.arc(sx, sy, s.radius * 0.72, s.angle - 1.1, s.angle + 1.1);
+            // Directional sweeping weapon slash: forward lunge + curved rotation + crisp double trail
+            let swing_ang = s.angle - 0.52 + ease * 1.04;
+            let reach = s.radius * (0.28 + ease * 0.14);
+            let ox = sx + s.angle.cos() * reach;
+            let oy = sy + s.angle.sin() * reach;
+            let diam = s.radius * (1.58 + ease * 0.34);
+            let r1 = SpriteBank::draw_vfx_rotated(
+                ctx,
+                &sprites.exile_slash_arc,
+                ox,
+                oy,
+                diam,
+                diam,
+                swing_ang,
+                a * 0.98,
+            );
+            let _ = SpriteBank::draw_vfx_rotated(
+                ctx,
+                &sprites.exile_slash_cleave,
+                ox,
+                oy,
+                diam * 0.94,
+                diam * 0.94,
+                swing_ang - 0.28,
+                a * 0.72,
+            );
+            if !r1 {
+                ctx.set_global_alpha(a);
+                ctx.set_stroke_style_str(s.color);
+                ctx.set_line_width(7.0);
+                ctx.begin_path();
+                let _ = ctx.arc(sx, sy, s.radius * 0.72, s.angle - 1.1, s.angle + 1.1);
+                ctx.stroke();
+                ctx.set_global_alpha(1.0);
+            }
         }
-        ctx.stroke();
-        ctx.set_global_alpha(1.0);
     }
 
     // Lightning Beams

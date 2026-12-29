@@ -26,6 +26,27 @@ pub struct SpriteBank {
     pub wiz_wraith: HtmlImageElement,
     pub wiz_mage: HtmlImageElement,
     pub wiz_dragon: HtmlImageElement,
+    // EXILE-98 v2 dedicated biome floor textures (seamless 256x256)
+    pub exile_bg_camp: HtmlImageElement,
+    pub exile_bg_ruins: HtmlImageElement,
+    pub exile_bg_crystal: HtmlImageElement,
+    pub exile_bg_obsidian: HtmlImageElement,
+    pub exile_bg_atlas: HtmlImageElement,
+    // EXILE-98 v2 dedicated player class sprites
+    pub exile_warrior: HtmlImageElement,
+    pub exile_ranger: HtmlImageElement,
+    pub exile_sorceress: HtmlImageElement,
+    // EXILE-98 v2 dedicated enemy archetype sprites
+    pub exile_blight: HtmlImageElement,
+    pub exile_knight: HtmlImageElement,
+    pub exile_cultist: HtmlImageElement,
+    pub exile_golem: HtmlImageElement,
+    pub exile_boss: HtmlImageElement,
+    // EXILE-98 v2 dedicated weapon slash & nova VFX (alpha-keyed on transparent bg)
+    pub exile_slash_arc: HtmlImageElement,
+    pub exile_slash_cleave: HtmlImageElement,
+    pub exile_slash_frost: HtmlImageElement,
+    pub exile_ring_nova: HtmlImageElement,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -55,6 +76,23 @@ impl SpriteBank {
             wiz_wraith: Self::load("sprites/wiz_wraith.png"),
             wiz_mage: Self::load("sprites/wiz_mage.png"),
             wiz_dragon: Self::load("sprites/wiz_dragon.png"),
+            exile_bg_camp: Self::load("sprites/exile_bg_camp.png"),
+            exile_bg_ruins: Self::load("sprites/exile_bg_ruins.png"),
+            exile_bg_crystal: Self::load("sprites/exile_bg_crystal.png"),
+            exile_bg_obsidian: Self::load("sprites/exile_bg_obsidian.png"),
+            exile_bg_atlas: Self::load("sprites/exile_bg_atlas.png"),
+            exile_warrior: Self::load("sprites/exile_warrior.png"),
+            exile_ranger: Self::load("sprites/exile_ranger.png"),
+            exile_sorceress: Self::load("sprites/exile_sorceress.png"),
+            exile_blight: Self::load("sprites/exile_blight.png"),
+            exile_knight: Self::load("sprites/exile_knight.png"),
+            exile_cultist: Self::load("sprites/exile_cultist.png"),
+            exile_golem: Self::load("sprites/exile_golem.png"),
+            exile_boss: Self::load("sprites/exile_boss.png"),
+            exile_slash_arc: Self::load("sprites/exile_slash_arc.png"),
+            exile_slash_cleave: Self::load("sprites/exile_slash_cleave.png"),
+            exile_slash_frost: Self::load("sprites/exile_slash_frost.png"),
+            exile_ring_nova: Self::load("sprites/exile_ring_nova.png"),
         }
     }
 
@@ -79,6 +117,83 @@ impl SpriteBank {
             bottom_y - h,
             w,
             h,
+        );
+        true
+    }
+
+    /// Draws a sprite centered horizontally & bottom-aligned at `(cx, bottom_y)` with optional horizontal flip.
+    pub fn draw_sprite_ex(
+        ctx: &CanvasRenderingContext2d,
+        img: &HtmlImageElement,
+        cx: f64,
+        bottom_y: f64,
+        w: f64,
+        h: f64,
+        flip_x: bool,
+    ) -> bool {
+        if !img.complete() || img.natural_width() == 0 {
+            return false;
+        }
+        ctx.set_image_smoothing_enabled(true);
+        ctx.save();
+        let _ = ctx.translate(cx, bottom_y);
+        if flip_x {
+            let _ = ctx.scale(-1.0, 1.0);
+        }
+        let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(img, -w * 0.5, -h, w, h);
+        ctx.restore();
+        true
+    }
+
+    /// Draws a VFX image centered at `(cx, cy)`, rotated by `angle` radians, with additive `"lighter"` blending.
+    pub fn draw_vfx_rotated(
+        ctx: &CanvasRenderingContext2d,
+        img: &HtmlImageElement,
+        cx: f64,
+        cy: f64,
+        w: f64,
+        h: f64,
+        angle: f64,
+        alpha: f64,
+    ) -> bool {
+        if !img.complete() || img.natural_width() == 0 {
+            return false;
+        }
+        ctx.save();
+        let _ = ctx.set_global_composite_operation("lighter");
+        ctx.set_global_alpha(alpha.clamp(0.0, 1.0));
+        ctx.set_image_smoothing_enabled(true);
+        let _ = ctx.translate(cx, cy);
+        let _ = ctx.rotate(angle);
+        let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(
+            img,
+            -w * 0.5,
+            -h * 0.5,
+            w,
+            h,
+        );
+        ctx.restore();
+        true
+    }
+
+    /// Draws a repeating world-locked sub-rectangle of a seamless texture onto `(dx, dy, dw, dh)`.
+    pub fn draw_tile_subrect(
+        ctx: &CanvasRenderingContext2d,
+        img: &HtmlImageElement,
+        sx: f64,
+        sy: f64,
+        sw: f64,
+        sh: f64,
+        dx: f64,
+        dy: f64,
+        dw: f64,
+        dh: f64,
+    ) -> bool {
+        if !img.complete() || img.natural_width() == 0 {
+            return false;
+        }
+        let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+            img, sx, sy, sw, sh, dx, dy, dw, dh,
         );
         true
     }
