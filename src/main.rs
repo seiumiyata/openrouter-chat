@@ -3502,6 +3502,7 @@ mod app {
                             "Escape" | "0" => { ev.prevent_default(); st.wiz_98.view = WizView::Town; }
                             "n" | "N" => { ev.prevent_default(); st.wiz_98.open_creator(); }
                             "m" | "M" => { ev.prevent_default(); st.wiz_98.open_roster(); }
+                            "p" | "P" => { ev.prevent_default(); st.wiz_98.add_default_party(); }
                             "1" => { ev.prevent_default(); st.wiz_98.train_member(0); }
                             "2" => { ev.prevent_default(); st.wiz_98.train_member(1); }
                             "3" => { ev.prevent_default(); st.wiz_98.train_member(2); }

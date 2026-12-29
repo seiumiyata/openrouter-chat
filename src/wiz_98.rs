@@ -617,12 +617,7 @@ impl Wiz98 {
             px: 1,
             py: 1,
             dir: Dir::East,
-            party: vec![
-                PartyMember::new("アレックス", JobClass::Fighter, 68, 0, 15),
-                PartyMember::new("セシル", JobClass::Knight, 60, 10, 13),
-                PartyMember::new("リア", JobClass::Priest, 48, 34, 7),
-                PartyMember::new("ノア", JobClass::Mage, 40, 40, 6),
-            ],
+            party: Vec::new(),
             roster: Vec::new(),
             roster_cursor: 0,
             creator: CharCreator::default(),
@@ -650,8 +645,8 @@ impl Wiz98 {
             logs: Vec::new(),
         };
         g.generate_floor(1);
-        g.log("リルガミン城下町へようこそ。1で迷宮、2〜5で各施設、[V]で表示切替！");
-        g.log("目的: B5Fの死神とB10Fの「黒炎の古竜」を討伐せよ。");
+        g.log("リルガミンへようこそ！ まずは [2]訓練場 → [N]キャラ作成 で仲間を作ろう！");
+        g.log("(すぐに遊びたい場合は訓練場で [P]初期パーティ登録 も選べます / [V]表示切替)");
         g
     }
 
@@ -699,7 +694,7 @@ impl Wiz98 {
         let Ok(d) = serde_json::from_str::<WizSaveData>(raw) else {
             return Self::new(seed, best_floor);
         };
-        if d.tiles.len() != MAP_W * MAP_H || d.explored.len() != MAP_W * MAP_H || d.party.len() != 4 {
+        if d.tiles.len() != MAP_W * MAP_H || d.explored.len() != MAP_W * MAP_H || d.party.len() > 4 {
             return Self::new(seed, best_floor);
         }
         let mut tiles = [WizTile::Wall; MAP_W * MAP_H];
@@ -1290,7 +1285,9 @@ impl Wiz98 {
                 }
                 m.atk += 3;
             }
-            self.log(format!("★ パーティが LV{} に上がった！", self.party[0].lv));
+            if let Some(lead) = self.party.first() {
+                self.log(format!("★ パーティが LV{} に上がった！", lead.lv));
+            }
         }
     }
 
@@ -1658,6 +1655,10 @@ impl Wiz98 {
     }
 
     pub fn open_maze(&mut self) {
+        if self.party.is_empty() {
+            self.log("パーティに誰もいない！ [2]訓練場 → [N]キャラ作成 で仲間を作ろう！");
+            return;
+        }
         if self.party.iter().all(|m| m.hp <= 0) {
             self.log("全員倒れている！ カント寺院で蘇生してください。");
             return;
@@ -1665,6 +1666,26 @@ impl Wiz98 {
         self.game_over = false;
         self.view = WizView::Maze;
         self.log(format!("B{}F の迷宮へ出発！ 帰還: B1F階段[T] / 巻物[Q]:{} / 呪文[L](Lv5+)", self.floor, self.return_scrolls));
+    }
+
+    pub fn add_default_party(&mut self) {
+        let presets = [
+            PartyMember::new("アレックス", JobClass::Fighter, 68, 0, 15),
+            PartyMember::new("セシル", JobClass::Knight, 60, 10, 13),
+            PartyMember::new("リア", JobClass::Priest, 48, 34, 7),
+            PartyMember::new("ノア", JobClass::Mage, 40, 40, 6),
+        ];
+        let mut added = 0;
+        for m in presets {
+            if self.party.len() >= 4 { break; }
+            self.party.push(m);
+            added += 1;
+        }
+        if added > 0 {
+            self.log(format!("初期パーティ候補 {} 人を編成した！(全{}/4人)", added, self.party.len()));
+        } else {
+            self.log("パーティは既に満員です (4/4人)。");
+        }
     }
 
     pub fn train_member(&mut self, idx: usize) {
@@ -1789,13 +1810,19 @@ impl Wiz98 {
     }
 
     pub fn creator_finish(&mut self) {
+        self.creator.ensure_valid_job();
+        let member = self.creator.preview_member();
+        let label = format!("{} ({}・{}・{})", member.name, member.race.label(), member.alignment.label(), member.job.label());
+        if self.party.len() < 4 {
+            self.party.push(member);
+            self.view = WizView::Training;
+            self.log(format!("冒険者登録完了！ {label} がパーティ枠{}/4に加入した！", self.party.len()));
+            return;
+        }
         if self.roster.len() >= 12 {
             self.log("ギルド名簿が満杯です (最大12人)。不要なキャラを削除してください。");
             return;
         }
-        self.creator.ensure_valid_job();
-        let member = self.creator.preview_member();
-        let label = format!("{} ({}・{}・{})", member.name, member.race.label(), member.alignment.label(), member.job.label());
         self.roster.push(member);
         self.roster_cursor = self.roster.len().saturating_sub(1);
         self.view = WizView::Roster;
@@ -1820,7 +1847,19 @@ impl Wiz98 {
     }
 
     pub fn roster_swap_into_slot(&mut self, slot: usize) {
-        if slot >= self.party.len() || self.roster_cursor >= self.roster.len() { return; }
+        if self.roster_cursor >= self.roster.len() { return; }
+        if slot >= self.party.len() {
+            if self.party.len() < 4 {
+                let incoming = self.roster.remove(self.roster_cursor);
+                if self.roster_cursor >= self.roster.len() && self.roster_cursor > 0 {
+                    self.roster_cursor -= 1;
+                }
+                let name = incoming.name.clone();
+                self.party.push(incoming);
+                self.log(format!("編成完了！ {} がパーティ枠{}/4に加入した！", name, self.party.len()));
+            }
+            return;
+        }
         let incoming = self.roster[self.roster_cursor].clone();
         let outgoing = std::mem::replace(&mut self.party[slot], incoming.clone());
         self.roster[self.roster_cursor] = outgoing.clone();
@@ -2170,18 +2209,26 @@ impl Wiz98 {
                     "[5] 冒険者の宿 (INN)          — 20Gで全回復＆セーブ".into(),
                 ],
             ),
-            WizView::Training => (
-                "ギルガメッシュの訓練場 — TRAINING / CREATOR / ROSTER",
-                vec![
-                    format!("所持金: {}G  ギルド名簿: {}/12人  ([N]新規作成  [M]名簿・編成入替)", self.gold, self.roster.len()),
+            WizView::Training => {
+                let mut lines = vec![
+                    format!("所持金: {}G  パーティ: {}/4人  名簿: {}/12人  ([P]初期パーティ一括登録)", self.gold, self.party.len(), self.roster.len()),
                     "[N] 新規キャラ作成 (5種族 / 3性格 / ボーナス抽選 / 7職業条件)".into(),
                     format!("[M] ギルド名簿・編成入替 (控え {}人 → 枠1〜4と入替)", self.roster.len()),
-                    format!("[1]鍛錬 / [Q]転職  {} ({}・{}・{}) LV{} HP:{}/{} ATK:{}", self.party[0].name, self.party[0].race.label(), self.party[0].alignment.label(), self.party[0].job.label(), self.party[0].lv, self.party[0].hp, self.party[0].max_hp, self.party[0].atk),
-                    format!("[2]鍛錬 / [W]転職  {} ({}・{}・{}) LV{} HP:{}/{} ATK:{}", self.party[1].name, self.party[1].race.label(), self.party[1].alignment.label(), self.party[1].job.label(), self.party[1].lv, self.party[1].hp, self.party[1].max_hp, self.party[1].atk),
-                    format!("[3]鍛錬 / [E]転職  {} ({}・{}・{}) LV{} HP:{}/{} MP:{}", self.party[2].name, self.party[2].race.label(), self.party[2].alignment.label(), self.party[2].job.label(), self.party[2].lv, self.party[2].hp, self.party[2].max_hp, self.party[2].max_mp),
-                    format!("[4]鍛錬 / [R]転職  {} ({}・{}・{}) LV{} HP:{}/{} MP:{}", self.party[3].name, self.party[3].race.label(), self.party[3].alignment.label(), self.party[3].job.label(), self.party[3].lv, self.party[3].hp, self.party[3].max_hp, self.party[3].max_mp),
-                ],
-            ),
+                ];
+                let job_keys = ["Q", "W", "E", "R"];
+                for i in 0..4 {
+                    if let Some(m) = self.party.get(i) {
+                        let stat = if i < 2 { format!("ATK:{}", m.atk) } else { format!("MP:{}", m.max_mp) };
+                        lines.push(format!(
+                            "[{}]鍛錬 / [{}]転職  {} ({}・{}・{}) LV{} HP:{}/{} {}",
+                            i + 1, job_keys[i], m.name, m.race.label(), m.alignment.label(), m.job.label(), m.lv, m.hp, m.max_hp, stat
+                        ));
+                    } else {
+                        lines.push(format!("[{}] (空き枠 — [N]キャラ作成 で加入 / [P]初期編成)", i + 1));
+                    }
+                }
+                ("ギルガメッシュの訓練場 — TRAINING / CREATOR / ROSTER", lines)
+            }
             WizView::Boltac => {
                 let w = self.eq_weapon.as_ref().map(|i| format!("{} (+{})", i.name, i.power())).unwrap_or_else(|| "なし".into());
                 let a = self.eq_armor.as_ref().map(|i| format!("{} (+{})", i.name, i.power())).unwrap_or_else(|| "なし".into());
@@ -2192,7 +2239,7 @@ impl Wiz98 {
                         format!("AC:{} 金:{}G 秘薬:{} 巻物:{} | 装備: 武器[{w}] 防具[{a}] 指[{r}]", self.party_ac(), self.gold, self.potions, self.return_scrolls),
                         "[1] ブロードソード (攻+4) 120G  |  [2] ミスリル (攻+8) 280G".into(),
                         "[3] チェインメイル (HP+16)140G  |  [4] プレート (HP+30)300G".into(),
-                        "[5] 回復の秘薬 (P:全回復)  60G  |  [8] 帰還の巻物 (T)  120G".into(),
+                        "[5] 回復の秘薬 (P:全回復)  60G  |  [8] 帰還の巻物 (Q)  120G".into(),
                         format!("[6] 未鑑定品を鑑定 (残{}個・30G・強ければ自動装備)", self.unidentified_count()),
                         format!("[7] 鑑定済の余剰品を売却 ({}個)   [ESC/0] 戻る", self.bag.iter().filter(|i| i.identified).count()),
                     ],
@@ -2871,8 +2918,22 @@ mod tests {
     }
 
     #[test]
+    fn starts_empty_and_creator_joins_party() {
+        let mut g = Wiz98::new(11, 1);
+        assert!(g.party.is_empty());
+        g.open_maze();
+        assert_eq!(g.view, WizView::Town); // cannot enter maze with 0 members
+        g.open_creator();
+        g.creator_finish();
+        assert_eq!(g.party.len(), 1);
+        g.open_maze();
+        assert_eq!(g.view, WizView::Maze);
+    }
+
+    #[test]
     fn multi_enemy_combat_and_spells_work() {
         let mut g = Wiz98::new(7, 1);
+        g.add_default_party();
         g.floor = 4;
         g.spawn_encounter();
         assert!(!g.enemies.is_empty());
@@ -2894,6 +2955,7 @@ mod tests {
     #[test]
     fn class_change_and_trap_disarm_work() {
         let mut g = Wiz98::new(9, 1);
+        g.add_default_party();
         assert_eq!(g.party[0].job, JobClass::Fighter);
         g.change_class(0);
         assert_eq!(g.party[0].job, JobClass::Knight);
