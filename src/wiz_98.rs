@@ -1606,28 +1606,55 @@ impl Wiz98 {
             self.log("宝箱の前にいる！(まず 1-3 で対処)");
             return;
         }
-        // Free return if standing at B1F entrance
+        // Classic Wizardry rule: T only returns when standing at B1F entrance stairs
         if self.floor == 1 && self.tiles[Self::idx(self.px, self.py)] == WizTile::StairsUp {
             self.view = WizView::Town;
             self.log("城下町リルガミンへ帰還し、自動セーブした。");
             return;
         }
-        // Consume 1 return scroll if available
-        if self.return_scrolls > 0 {
-            self.return_scrolls -= 1;
-            self.view = WizView::Town;
-            self.log(format!("帰還の巻物で街へ戻った！(残り巻物:{})", self.return_scrolls));
+        self.log("街へ戻るには B1F の上り階段(<)へ！ ([Q]帰還の巻物 / [L]帰還呪文)");
+    }
+
+    pub fn use_return_scroll(&mut self) {
+        if !self.enemies.is_empty() {
+            self.log("戦闘中は巻物を使えない！(まず 6 で逃走)");
             return;
         }
-        // Otherwise cast escape spell (ロクトフェイト) using 12 MP from a living member
-        if let Some(caster) = self.party.iter_mut().find(|m| m.hp > 0 && m.mp >= 12) {
-            caster.mp -= 12;
-            let name = caster.name.clone();
-            self.view = WizView::Town;
-            self.log(format!("{name}が帰還の呪文(MP12)で街へ転移した！"));
+        if self.pending_trap.is_some() {
+            self.log("宝箱の前にいる！(まず 1-3 で対処)");
             return;
         }
-        self.log("街へ戻るには B1F の上り階段(<)へ戻るか、帰還の巻物 / MP12 が必要！");
+        if self.return_scrolls == 0 {
+            self.log("帰還の巻物を持っていない！ (ボルタック商店で購入可)");
+            return;
+        }
+        self.return_scrolls -= 1;
+        self.view = WizView::Town;
+        self.log(format!("帰還の巻物を読み、城下町へ転移した！(残り巻物:{})", self.return_scrolls));
+    }
+
+    pub fn cast_loktofeit(&mut self) {
+        if !self.enemies.is_empty() {
+            self.log("戦闘中はロクトフェイトを唱えられない！(まず 6 で逃走)");
+            return;
+        }
+        if self.pending_trap.is_some() {
+            self.log("宝箱の前にいる！(まず 1-3 で対処)");
+            return;
+        }
+        let Some(caster) = self.party.iter_mut().find(|m| m.hp > 0 && m.lv >= 5 && m.mp >= 18) else {
+            self.log("ロクトフェイトには Lv5以上 かつ MP18以上 の生存者が必要！");
+            return;
+        };
+        caster.mp -= 18;
+        let name = caster.name.clone();
+        // 75% success rate, 25% fizzle (MP spent, stays in dungeon)
+        if self.rng.range(0, 100) < 75 {
+            self.view = WizView::Town;
+            self.log(format!("{name}のロクトフェイトが成功！ 城下町へ帰還した！"));
+        } else {
+            self.log(format!("{name}のロクトフェイトは失敗した… (MP18消費・その場に留まった)"));
+        }
     }
 
     pub fn open_maze(&mut self) {
@@ -1637,7 +1664,7 @@ impl Wiz98 {
         }
         self.game_over = false;
         self.view = WizView::Maze;
-        self.log(format!("B{}F の迷宮へ出発！ 帰還: B1F< / 巻物:{} / MP12", self.floor, self.return_scrolls));
+        self.log(format!("B{}F の迷宮へ出発！ 帰還: B1F階段[T] / 巻物[Q]:{} / 呪文[L](Lv5+)", self.floor, self.return_scrolls));
     }
 
     pub fn train_member(&mut self, idx: usize) {
@@ -2820,11 +2847,11 @@ impl Wiz98 {
         } else if self.pending_trap.is_some() {
             "[1]解除 [2]強制開封 [3]立ち去る [V]表示"
         } else {
-            "[↑W]前 [←→AD]旋 [<>]階 [C]休 [P]薬 [T]帰 [V]表示"
+            "[↑W]前 [←→AD]旋 [<>]階 [C]休 [P]薬 [T]階帰 [Q]巻 [L]呪 [V]表示"
         };
         ctx.set_font("bold 10px monospace");
         ctx.set_fill_style_str(if modern { "#f4d799" } else { "#54ffff" });
-        let _ = ctx.fill_text(cmd, 290.0, 385.0);
+        let _ = ctx.fill_text(cmd, 250.0, 385.0);
     }
 }
 

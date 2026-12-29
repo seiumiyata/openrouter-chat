@@ -3612,6 +3612,8 @@ mod app {
                                         return;
                                     }
                                     "t" | "T" => { ev.prevent_default(); st.wiz_98.enter_town(); }
+                                    "q" | "Q" => { ev.prevent_default(); st.wiz_98.use_return_scroll(); }
+                                    "l" | "L" => { ev.prevent_default(); st.wiz_98.cast_loktofeit(); }
                                     "<" | "," | "u" | "U" => { ev.prevent_default(); st.wiz_98.try_ascend(); }
                                     "p" | "P" => { ev.prevent_default(); st.wiz_98.use_potion(); }
                                     "ArrowUp" | "w" | "W" => { ev.prevent_default(); st.wiz_98.step_forward(); }
