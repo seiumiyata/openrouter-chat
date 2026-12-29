@@ -702,7 +702,12 @@
     }
 
     async function callAiJson(systemPrompt, userPrompt) {
-      const models = ['deepseek/deepseek-v4.1-flash-1214', 'openrouter/auto'];
+      const models = [
+        'deepseek/deepseek-v4.1-flash-1214',
+        'anthropic/claude-haiku-5.5',
+        'openai/gpt-6-luna',
+        'openrouter/auto',
+      ];
       let lastErr = null;
       for (const model of models) {
         try {

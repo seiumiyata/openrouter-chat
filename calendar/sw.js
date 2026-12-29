@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cal98-pwa-v7';
+const CACHE_NAME = 'cal98-pwa-v8';
 const ASSETS = [
   './',
   './index.html',
