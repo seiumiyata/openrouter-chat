@@ -75,7 +75,6 @@ mod app {
         ("2. BBS", "草の根掲示板 (住人50人 / AI自動投稿)", ScreenId::Bbs),
         ("3. GAMES", "ゲーム広場 (全6作プレイ可)", ScreenId::Games),
         ("4. SETUP / MODELS", "Proxy・APIキー・モデル設定", ScreenId::Settings),
-        ("5. HELP", "操作ガイド・キーボード一覧", ScreenId::Help),
     ];
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -680,9 +679,9 @@ mod app {
         let tmarker = if task_selected { ">" } else { " " };
         let tline = format!(
             " {tmarker} {}  タスク管理PWA (D1クラウド同期)",
-            pad_right_cols("6. TASK-98", 18)
+            pad_right_cols("5. TASK-98", 18)
         );
-        buf.put_field(15, 12, 56, &tline, tfg, tbg);
+        buf.put_field(14, 12, 56, &tline, tfg, tbg);
 
         let cal_selected = state.menu_idx == MENU_ITEMS.len() + 1;
         let (cfg, cbg) = if cal_selected {
@@ -693,9 +692,22 @@ mod app {
         let cmarker = if cal_selected { ">" } else { " " };
         let cline = format!(
             " {cmarker} {}  カレンダー・予定 (D1 / Lark連携)",
-            pad_right_cols("7. CAL-98", 18)
+            pad_right_cols("6. CAL-98", 18)
         );
-        buf.put_field(16, 12, 56, &cline, cfg, cbg);
+        buf.put_field(15, 12, 56, &cline, cfg, cbg);
+
+        let help_selected = state.menu_idx == MENU_ITEMS.len() + 2;
+        let (hfg, hbg) = if help_selected {
+            (Color::Black, Color::Cyan)
+        } else {
+            (Color::Green, Color::Black)
+        };
+        let hmarker = if help_selected { ">" } else { " " };
+        let hline = format!(
+            " {hmarker} {}  操作ガイド・キーボード一覧",
+            pad_right_cols("0. HELP", 18)
+        );
+        buf.put_field(17, 12, 56, &hline, hfg, hbg);
 
         buf.draw_box(
             19,
@@ -2872,7 +2884,7 @@ mod app {
 
         // Main menu screen
         if screen == ScreenId::Menu {
-            let menu_total = MENU_ITEMS.len() + 2; // +1 for 6. TASK-98 PWA, +1 for 7. CAL-98 PWA
+            let menu_total = MENU_ITEMS.len() + 3; // +5. TASK-98, +6. CAL-98, +0. HELP
             match key.as_str() {
                 "ArrowUp" | "k" => {
                     ev.prevent_default();
@@ -2905,11 +2917,13 @@ mod app {
                         navigate_to(state, *target);
                     } else if idx == MENU_ITEMS.len() {
                         let _ = js_sys::eval("window.location.href='./tasks/'");
-                    } else {
+                    } else if idx == MENU_ITEMS.len() + 1 {
                         let _ = js_sys::eval("window.location.href='./calendar/'");
+                    } else {
+                        navigate_to(state, ScreenId::Help);
                     }
                 }
-                "1" | "2" | "3" | "4" | "5" => {
+                "1" | "2" | "3" | "4" => {
                     if let Ok(n) = key.parse::<usize>()
                         && let Some((_, _, target)) = MENU_ITEMS.get(n - 1)
                     {
@@ -2918,15 +2932,20 @@ mod app {
                         navigate_to(state, *target);
                     }
                 }
-                "6" => {
+                "5" => {
                     ev.prevent_default();
                     state.borrow_mut().menu_idx = MENU_ITEMS.len();
                     let _ = js_sys::eval("window.location.href='./tasks/'");
                 }
-                "7" => {
+                "6" => {
                     ev.prevent_default();
                     state.borrow_mut().menu_idx = MENU_ITEMS.len() + 1;
                     let _ = js_sys::eval("window.location.href='./calendar/'");
+                }
+                "0" | "9" => {
+                    ev.prevent_default();
+                    state.borrow_mut().menu_idx = MENU_ITEMS.len() + 2;
+                    navigate_to(state, ScreenId::Help);
                 }
                 _ => {}
             }
