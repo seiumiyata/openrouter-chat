@@ -2120,12 +2120,15 @@ mod app {
             OPENROUTER_CHAT_URL.to_string()
         };
 
-        let body_struct = ChatRequest {
-            model: &model,
-            messages: &messages,
-            stream: false,
-        };
-        let body_json = serde_json::to_string(&body_struct).map_err(|e| e.to_string())?;
+        let mut body_val = serde_json::json!({
+            "model": model,
+            "messages": messages,
+            "stream": false
+        });
+        if model.to_ascii_lowercase().contains("deepseek") {
+            body_val["reasoning"] = serde_json::json!({ "enabled": false });
+        }
+        let body_json = serde_json::to_string(&body_val).map_err(|e| e.to_string())?;
 
         let opts = RequestInit::new();
         opts.set_method("POST");
@@ -2245,7 +2248,7 @@ mod app {
             NewThread(usize),
         }
 
-        let (persona, action, board_idx, system_prompt, user_prompt, proxy_base, proxy_token, api_key, start_model_idx) = {
+        let (persona, action, board_idx, system_prompt, user_prompt, proxy_base, proxy_token, api_key, start_model_idx, configured_model) = {
             let mut st = state.borrow_mut();
             if st.bbs_ai_generating {
                 return;
@@ -2369,17 +2372,27 @@ mod app {
                 tok,
                 st.api_key.trim().to_string(),
                 st.bbs_auto_model_idx,
+                st.model.trim().to_string(),
             )
         };
 
         let messages = vec![Message::system(system_prompt), Message::user(user_prompt)];
         let state_done = Rc::clone(state);
         spawn_local(async move {
-            // Silently rotate through up to 3 live-verified free models on failure.
+            // Try the user's configured model first (e.g. deepseek/deepseek-v4.1-flash-1214),
+            // then silently fall back to live-verified free models on failure.
+            let mut candidates: Vec<String> = Vec::with_capacity(4);
+            if !configured_model.is_empty() {
+                candidates.push(configured_model);
+            }
+            for offset in 0..AUTO_BBS_FREE_MODELS.len().min(2) {
+                let m = AUTO_BBS_FREE_MODELS[(start_model_idx + offset) % AUTO_BBS_FREE_MODELS.len()].to_string();
+                if !candidates.contains(&m) {
+                    candidates.push(m);
+                }
+            }
             let mut got_text: Option<String> = None;
-            let try_count = AUTO_BBS_FREE_MODELS.len().min(3);
-            for offset in 0..try_count {
-                let model = AUTO_BBS_FREE_MODELS[(start_model_idx + offset) % AUTO_BBS_FREE_MODELS.len()].to_string();
+            for model in candidates {
                 if let Ok(raw) = request_openrouter_once(
                     proxy_base.clone(),
                     proxy_token.clone(),
