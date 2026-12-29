@@ -43,6 +43,7 @@
 
       <div class="top-actions">
         <button id="btn-new" class="btn small primary" title="新規予定 (n)">＋ 予定</button>
+        <button id="btn-ai" class="btn small" title="AIスケジュール秘書 (i)">✨ AI</button>
         <button id="btn-lark-sync" class="icon-btn" title="Lark双方向同期 (s)" aria-label="Lark同期">⇄</button>
         <button id="btn-lark-setup" class="icon-btn" title="Lark連携設定ガイド" aria-label="Lark設定">L</button>
         <button id="btn-theme" class="btn small ghost" title="テーマ切替 PC-98 / Modern (v)">PC98</button>
@@ -172,6 +173,59 @@
     </div>
   </div>
 
+  <!-- AI Schedule Assistant Modal (i) -->
+  <div id="ai-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="ai-modal-title">
+    <div class="modal-card wide">
+      <h2 id="ai-modal-title">✨ AIスケジュール秘書</h2>
+      <div class="ai-tabs" role="tablist">
+        <button type="button" class="ai-tab active" data-ai-tab="parse">自然文で予定登録</button>
+        <button type="button" class="ai-tab" data-ai-tab="plan">空き時間にTodayタスク配置</button>
+      </div>
+
+      <!-- Mode A: Natural language event creation -->
+      <div id="ai-panel-parse" class="ai-panel">
+        <label class="field">
+          <span>予定を自然な文章で入力</span>
+          <textarea id="ai-parse-input" rows="2" placeholder="例: 明日14時から1時間 田中さんと定例MTG 会議室A"></textarea>
+        </label>
+        <div class="modal-actions left">
+          <button type="button" id="ai-parse-btn" class="btn primary">AIで解析</button>
+          <span id="ai-parse-status" class="muted"></span>
+        </div>
+        <div id="ai-parse-preview" class="ai-preview hidden">
+          <div class="ai-preview-title">解析結果（編集できます）</div>
+          <label class="field"><span>タイトル</span><input id="ai-ev-title" type="text" /></label>
+          <div class="field-row">
+            <label class="field"><span>開始</span><input id="ai-ev-start" type="datetime-local" /></label>
+            <label class="field"><span>終了</span><input id="ai-ev-end" type="datetime-local" /></label>
+          </div>
+          <label class="field"><span>場所</span><input id="ai-ev-location" type="text" /></label>
+          <label class="field"><span>メモ</span><input id="ai-ev-desc" type="text" /></label>
+          <div class="modal-actions">
+            <button type="button" id="ai-ev-save" class="btn primary">予定を登録（Lark同期）</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mode B: Auto-schedule Today tasks into free slots -->
+      <div id="ai-panel-plan" class="ai-panel hidden">
+        <p id="ai-plan-summary" class="muted"></p>
+        <div class="modal-actions left">
+          <button type="button" id="ai-plan-btn" class="btn primary">今日の空き時間に自動提案</button>
+          <span id="ai-plan-status" class="muted"></span>
+        </div>
+        <div id="ai-plan-list" class="ai-slot-list hidden"></div>
+        <div class="modal-actions">
+          <button type="button" id="ai-plan-apply" class="btn primary hidden">選択した予定を一括登録</button>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="ai-close" class="btn ghost">閉じる (Esc)</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Keyboard Shortcut Help Modal (?) -->
   <div id="help-modal" class="overlay hidden" role="dialog" aria-modal="true">
     <div class="modal-card wide">
@@ -180,6 +234,7 @@
         <div><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> / <kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd></div><div>日付カーソルを移動</div>
         <div><kbd>Enter</kbd></div><div>選択日の予定を開く / なければ新規作成</div>
         <div><kbd>n</kbd></div><div>選択日に新規予定を追加</div>
+        <div><kbd>i</kbd></div><div>AIスケジュール秘書（自然文登録 / 空き時間配置）</div>
         <div><kbd>d</kbd></div><div>選択日の先頭の予定を削除</div>
         <div><kbd>[</kbd> / <kbd>]</kbd> / <kbd>PgUp</kbd><kbd>PgDn</kbd></div><div>前の期間 / 次の期間へ移動</div>
         <div><kbd>t</kbd></div><div>今日へ移動</div>

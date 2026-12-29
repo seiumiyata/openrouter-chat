@@ -568,6 +568,7 @@
       !$('event-modal').classList.contains('hidden') ||
       !$('lark-modal').classList.contains('hidden') ||
       !$('help-modal').classList.contains('hidden') ||
+      !$('ai-modal').classList.contains('hidden') ||
       !$('login-overlay').classList.contains('hidden')
     );
   }
@@ -682,16 +683,277 @@
       setSyncBadge('offline', 'ローカル');
     });
 
+    // --- AI Schedule Assistant (OpenRouter via Worker /api/chat) ---
+    let aiProposedSlots = [];
+
+    function extractJsonBlock(text) {
+      const s = String(text || '').trim();
+      const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      const raw = fenced ? fenced[1].trim() : s;
+      const startObj = raw.indexOf('{');
+      const startArr = raw.indexOf('[');
+      let start = -1;
+      if (startObj >= 0 && startArr >= 0) start = Math.min(startObj, startArr);
+      else start = Math.max(startObj, startArr);
+      if (start < 0) return JSON.parse(raw);
+      const endChar = raw[start] === '[' ? ']' : '}';
+      const end = raw.lastIndexOf(endChar);
+      return JSON.parse(raw.slice(start, end >= start ? end + 1 : undefined));
+    }
+
+    async function callAiJson(systemPrompt, userPrompt) {
+      const models = ['deepseek/deepseek-v4.1-flash-1214', 'openrouter/auto'];
+      let lastErr = null;
+      for (const model of models) {
+        try {
+          const payload = {
+            model,
+            stream: false,
+            temperature: 0.2,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+          };
+          if (model.includes('deepseek')) {
+            payload.reasoning = { enabled: false };
+          }
+          const data = await apiFetch('/api/chat', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          const content = (((data || {}).choices || [])[0] || {}).message?.content || '';
+          return extractJsonBlock(content);
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr || new Error('AI解析に失敗しました');
+    }
+
+    function setAiTab(tab) {
+      document.querySelectorAll('[data-ai-tab]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.aiTab === tab);
+      });
+      $('ai-panel-parse').classList.toggle('hidden', tab !== 'parse');
+      $('ai-panel-plan').classList.toggle('hidden', tab !== 'plan');
+      if (tab === 'plan') updateAiPlanSummary();
+    }
+
+    function getTodayIncompleteTasks() {
+      const t = todayStr();
+      return (state.tasks || []).filter(
+        (tk) => !tk.done && !tk.completed && (tk.list === 'today' || String(tk.due || '').slice(0, 10) === t)
+      );
+    }
+
+    function getTodayEvents() {
+      const t = todayStr();
+      return (state.events || [])
+        .filter((ev) => eventDate(ev) === t)
+        .sort((a, b) => String(a.start_at || '').localeCompare(String(b.start_at || '')));
+    }
+
+    function updateAiPlanSummary() {
+      const evs = getTodayEvents();
+      const tks = getTodayIncompleteTasks();
+      $('ai-plan-summary').textContent = `今日 (${todayStr()}) の既存予定: ${evs.length}件 / 未完了Todayタスク: ${tks.length}件（空き時間 09:00〜19:00 に配置提案）`;
+    }
+
+    function openAiModal(tab = 'parse') {
+      if (!state.token) {
+        showToast('AI機能にはログイン（Cloudflare同期）が必要です');
+        return;
+      }
+      $('ai-parse-status').textContent = '';
+      $('ai-plan-status').textContent = '';
+      setAiTab(tab);
+      $('ai-modal').classList.remove('hidden');
+      if (tab === 'parse') setTimeout(() => $('ai-parse-input').focus(), 20);
+    }
+
+    function closeAiModal() {
+      $('ai-modal').classList.add('hidden');
+    }
+
+    async function runAiParse() {
+      const text = $('ai-parse-input').value.trim();
+      if (!text) return;
+      const now = new Date();
+      const sys = [
+        'あなたはスケジュール登録アシスタントです。必ずJSONオブジェクトのみを返してください。',
+        `現在日時は ${fmtDate(now)} ${pad(now.getHours())}:${pad(now.getMinutes())} (曜日: ${WEEKDAYS[now.getDay()]})、タイムゾーンは Asia/Tokyo です。`,
+        '出力JSON形式: {"title":"予定名","start_at":"YYYY-MM-DDTHH:MM","end_at":"YYYY-MM-DDTHH:MM","all_day":false,"location":"","description":""}',
+        '終了時刻の指定がない場合は開始の1時間後にし、時刻指定がない場合は終日(all_day:true)または09:00-10:00にしてください。',
+      ].join('\n');
+      $('ai-parse-btn').disabled = true;
+      $('ai-parse-status').textContent = 'AI解析中...';
+      try {
+        const res = await callAiJson(sys, text);
+        $('ai-ev-title').value = res.title || text.slice(0, 40);
+        $('ai-ev-start').value = String(res.start_at || `${todayStr()}T09:00`).slice(0, 16);
+        $('ai-ev-end').value = String(res.end_at || `${todayStr()}T10:00`).slice(0, 16);
+        $('ai-ev-location').value = res.location || '';
+        $('ai-ev-desc').value = res.description || '';
+        $('ai-parse-preview').classList.remove('hidden');
+        $('ai-parse-status').textContent = '解析完了！内容を確認して登録できます';
+      } catch (err) {
+        $('ai-parse-status').textContent = `失敗: ${err.message || err}`;
+      } finally {
+        $('ai-parse-btn').disabled = false;
+      }
+    }
+
+    async function saveAiParsedEvent() {
+      const title = $('ai-ev-title').value.trim();
+      const start_at = $('ai-ev-start').value.trim();
+      if (!title || !start_at) {
+        showToast('タイトルと開始日時は必須です');
+        return;
+      }
+      const end_at = $('ai-ev-end').value.trim() || start_at;
+      $('ai-ev-save').disabled = true;
+      try {
+        const res = await apiFetch('/api/calendar/events', {
+          method: 'POST',
+          body: JSON.stringify({
+            title,
+            start_at: start_at.length === 16 ? `${start_at}:00` : start_at,
+            end_at: end_at.length === 16 ? `${end_at}:00` : end_at,
+            all_day: false,
+            location: $('ai-ev-location').value.trim(),
+            description: $('ai-ev-desc').value.trim(),
+            color: '#58a6ff',
+          }),
+        });
+        if (res && res.event) {
+          state.events.push(res.event);
+          saveCache();
+          render();
+          closeAiModal();
+          $('ai-parse-input').value = '';
+          $('ai-parse-preview').classList.add('hidden');
+          showToast(res.larkWarning ? `登録完了（Lark警告: ${res.larkWarning}）` : '予定を登録し、Larkへ同期しました！');
+        }
+      } catch (err) {
+        showToast(`登録失敗: ${err.message || err}`);
+      } finally {
+        $('ai-ev-save').disabled = false;
+      }
+    }
+
+    async function runAiAutoPlan() {
+      const evs = getTodayEvents();
+      const tks = getTodayIncompleteTasks();
+      if (!tks.length) {
+        $('ai-plan-status').textContent = '配置できる未完了のTodayタスクがありません';
+        return;
+      }
+      const now = new Date();
+      const evLines = evs.map((e) => `- ${eventTimeLabel(e)} ${e.title}${e.end_at ? ` (~${String(e.end_at).slice(11, 16)})` : ''}`).join('\n') || '（なし）';
+      const tkLines = tks.map((t, idx) => `- [${idx + 1}] ${t.title}${t.memo ? ` (メモ: ${String(t.memo).slice(0, 40)})` : ''}`).join('\n');
+      const sys = [
+        'あなたはタイムブロッキングの達人です。必ずJSON配列のみを返してください。',
+        `日付は ${todayStr()}、現在時刻は ${pad(now.getHours())}:${pad(now.getMinutes())} (Asia/Tokyo) です。`,
+        '既存予定と絶対に重複しない空き時間（原則 09:00〜19:00、現在時刻以降優先）に Today タスクを30〜60分のブロックとして配置してください。',
+        '出力JSON形式: [{"title":"[TASK] タスク名","start_at":"YYYY-MM-DDTHH:MM","end_at":"YYYY-MM-DDTHH:MM","description":"理由や補足"}]',
+      ].join('\n');
+      $('ai-plan-btn').disabled = true;
+      $('ai-plan-status').textContent = 'AIが空き時間を計算中...';
+      try {
+        const res = await callAiJson(sys, `既存予定:\n${evLines}\n\nTodayタスク:\n${tkLines}`);
+        aiProposedSlots = Array.isArray(res) ? res : (Array.isArray(res.slots) ? res.slots : []);
+        const listEl = $('ai-plan-list');
+        if (!aiProposedSlots.length) {
+          listEl.classList.add('hidden');
+          $('ai-plan-apply').classList.add('hidden');
+          $('ai-plan-status').textContent = '空き時間が見つかりませんでした';
+          return;
+        }
+        listEl.innerHTML = aiProposedSlots
+          .map(
+            (s, i) => `
+          <label class="ai-slot-row">
+            <input type="checkbox" data-slot-idx="${i}" checked />
+            <div>
+              <div class="ai-slot-time">${escapeHtml(String(s.start_at || '').slice(11, 16))} - ${escapeHtml(String(s.end_at || '').slice(11, 16))}</div>
+              <div class="ai-slot-title">${escapeHtml(s.title || '')}</div>
+              ${s.description ? `<div class="muted">${escapeHtml(s.description)}</div>` : ''}
+            </div>
+          </label>`
+          )
+          .join('');
+        listEl.classList.remove('hidden');
+        $('ai-plan-apply').classList.remove('hidden');
+        $('ai-plan-status').textContent = `${aiProposedSlots.length}件のブロックを提案しました`;
+      } catch (err) {
+        $('ai-plan-status').textContent = `失敗: ${err.message || err}`;
+      } finally {
+        $('ai-plan-btn').disabled = false;
+      }
+    }
+
+    async function saveAiSelectedSlots() {
+      const checks = Array.from(document.querySelectorAll('[data-slot-idx]:checked'));
+      if (!checks.length) {
+        showToast('登録する予定を1件以上選択してください');
+        return;
+      }
+      $('ai-plan-apply').disabled = true;
+      let ok = 0;
+      for (const ch of checks) {
+        const s = aiProposedSlots[Number(ch.dataset.slotIdx)];
+        if (!s || !s.title || !s.start_at) continue;
+        try {
+          const st = String(s.start_at).slice(0, 16);
+          const en = String(s.end_at || s.start_at).slice(0, 16);
+          const res = await apiFetch('/api/calendar/events', {
+            method: 'POST',
+            body: JSON.stringify({
+              title: s.title,
+              start_at: st.length === 16 ? `${st}:00` : st,
+              end_at: en.length === 16 ? `${en}:00` : en,
+              all_day: false,
+              location: '',
+              description: s.description || 'AI自動配置 (TASK-98)',
+              color: '#3fb950',
+            }),
+          });
+          if (res && res.event) {
+            state.events.push(res.event);
+            ok += 1;
+          }
+        } catch {}
+      }
+      saveCache();
+      render();
+      $('ai-plan-apply').disabled = false;
+      closeAiModal();
+      showToast(`${ok}件の作業ブロックを登録・Lark同期しました！`);
+    }
+
+    $('btn-ai').addEventListener('click', () => openAiModal('parse'));
+    $('ai-close').addEventListener('click', closeAiModal);
+    document.querySelectorAll('[data-ai-tab]').forEach((b) => {
+      b.addEventListener('click', () => setAiTab(b.dataset.aiTab));
+    });
+    $('ai-parse-btn').addEventListener('click', runAiParse);
+    $('ai-ev-save').addEventListener('click', saveAiParsedEvent);
+    $('ai-plan-btn').addEventListener('click', runAiAutoPlan);
+    $('ai-plan-apply').addEventListener('click', saveAiSelectedSlots);
+
     document.addEventListener('keydown', (e) => {
       const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName);
       if (e.key === 'Escape') {
         closeEventModal();
+        closeAiModal();
         $('lark-modal').classList.add('hidden');
         $('help-modal').classList.add('hidden');
         return;
       }
       if (inInput || anyModalOpen()) return;
       if (e.key === '?') { e.preventDefault(); $('help-modal').classList.remove('hidden'); }
+      else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); openAiModal('parse'); }
       else if (e.key === 'Tab') {
         e.preventDefault();
         const order = ['month', 'week', 'agenda'];

@@ -1227,7 +1227,7 @@ mod app {
                 let input_title = match state.bbs_input_mode {
                     BbsInputMode::Reply => "レス投稿 (>>1 で引用可 / ENTERで投稿 / ESCで取消)",
                     BbsInputMode::SetHandle => "ハンドル名を設定 (最大16文字 / ENTERで保存 / ESCで取消)",
-                    _ => "R/ENTER:レス / H:名前 / F6:自動ON/OFF / F7:1人 / PgUp,PgDn / ESC:戻る",
+                    _ => "R/ENTER:レス / H:名前 / F6:自動 / Home,End:先頭,最新 / PgUp,Dn / ESC:戻る",
                 };
                 let b_col = if matches!(
                     state.bbs_input_mode,
@@ -3141,7 +3141,19 @@ mod app {
                     }
                     _ => {}
                 },
-                BbsView::Posts => match key.as_str() {
+                BbsView::Posts => {
+                    let max_scroll_for = |st: &AppState| -> usize {
+                        let Some(t) = st.bbs_thread_id.and_then(|id| st.bbs.thread(id)) else {
+                            return 0;
+                        };
+                        let total_lines: usize = t
+                            .posts
+                            .iter()
+                            .map(|p| 2 + wrap_text(&p.body, 73).len())
+                            .sum();
+                        total_lines.saturating_sub(17)
+                    };
+                    match key.as_str() {
                     "Escape" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
@@ -3152,25 +3164,41 @@ mod app {
                     "ArrowUp" | "k" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        st.bbs_scroll = st.bbs_scroll.saturating_add(1);
+                        let max_s = max_scroll_for(&st);
+                        st.bbs_scroll = st.bbs_scroll.min(max_s).saturating_add(1).min(max_s);
                         render(&st);
                     }
                     "ArrowDown" | "j" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        st.bbs_scroll = st.bbs_scroll.saturating_sub(1);
+                        let max_s = max_scroll_for(&st);
+                        st.bbs_scroll = st.bbs_scroll.min(max_s).saturating_sub(1);
                         render(&st);
                     }
                     "PageUp" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        st.bbs_scroll = st.bbs_scroll.saturating_add(10);
+                        let max_s = max_scroll_for(&st);
+                        st.bbs_scroll = st.bbs_scroll.min(max_s).saturating_add(10).min(max_s);
                         render(&st);
                     }
                     "PageDown" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        st.bbs_scroll = st.bbs_scroll.saturating_sub(10);
+                        let max_s = max_scroll_for(&st);
+                        st.bbs_scroll = st.bbs_scroll.min(max_s).saturating_sub(10);
+                        render(&st);
+                    }
+                    "Home" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.bbs_scroll = max_scroll_for(&st);
+                        render(&st);
+                    }
+                    "End" => {
+                        ev.prevent_default();
+                        let mut st = state.borrow_mut();
+                        st.bbs_scroll = 0;
                         render(&st);
                     }
                     "r" | "R" | "Enter" => {
@@ -3184,6 +3212,7 @@ mod app {
                         focus_input_with_value("");
                     }
                     _ => {}
+                }
                 },
             }
             return;
