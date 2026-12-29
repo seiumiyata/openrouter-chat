@@ -651,7 +651,7 @@ mod app {
         buf.draw_box(
             9,
             10,
-            9,
+            10,
             60,
             Some("MAIN MENU"),
             Color::Blue,
@@ -660,7 +660,7 @@ mod app {
         );
 
         for (i, (title, desc, _)) in MENU_ITEMS.iter().enumerate() {
-            let row = 11 + i;
+            let row = 10 + i;
             let selected = i == state.menu_idx;
             let (fg, bg) = if selected {
                 (Color::Black, Color::Cyan)
@@ -682,7 +682,7 @@ mod app {
             " {tmarker} {}  タスク管理PWA (D1クラウド同期)",
             pad_right_cols("6. TASK-98", 18)
         );
-        buf.put_field(16, 12, 56, &tline, tfg, tbg);
+        buf.put_field(15, 12, 56, &tline, tfg, tbg);
 
         let cal_selected = state.menu_idx == MENU_ITEMS.len() + 1;
         let (cfg, cbg) = if cal_selected {
@@ -695,7 +695,7 @@ mod app {
             " {cmarker} {}  カレンダー・予定 (D1 / Lark連携)",
             pad_right_cols("7. CAL-98", 18)
         );
-        buf.put_field(17, 12, 56, &cline, cfg, cbg);
+        buf.put_field(16, 12, 56, &cline, cfg, cbg);
 
         buf.draw_box(
             19,
@@ -1056,7 +1056,7 @@ mod app {
                         state.bbs_auto_session_posts
                     )
                 } else {
-                    "自動BBS: [OFF] F6で50人の住人が各ボードに自動投稿 (無料モデル優先)".to_string()
+                    "自動BBS: [OFF] F6で50人の住人が各ボードに自動投稿 (設定モデル優先)".to_string()
                 };
                 let auto_col = if state.bbs_auto_enabled { Color::Yellow } else { Color::Cyan };
                 buf.put_field(16, 4, 72, &auto_line, auto_col, Color::Black);
@@ -3717,6 +3717,15 @@ mod app {
         bind_fkey_button("fk-setup", ScreenId::Settings, &state);
         bind_fkey_button("fk-games", ScreenId::Games, &state);
         bind_fkey_button("fk-menu", ScreenId::Menu, &state);
+        for (id, href) in [("fk-task", "./tasks/"), ("fk-cal", "./calendar/")] {
+            let btn: HtmlButtonElement = get_el(id);
+            let cb = Closure::<dyn FnMut()>::new(move || {
+                let _ = js_sys::eval(&format!("window.location.href='{href}'"));
+            });
+            btn.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())
+                .unwrap();
+            cb.forget();
+        }
 
         // Global keyboard navigation
         {

@@ -1893,6 +1893,10 @@
         e.preventDefault();
         return $('help-modal').classList.remove('hidden');
       }
+      if (e.key === 'v' || e.key === 'V') {
+        e.preventDefault();
+        return toggleTheme();
+      }
       if (e.key === 'z' || e.key === 'Z') {
         e.preventDefault();
         return undoLast();
@@ -1958,10 +1962,6 @@
       if (e.key === 'e') {
         e.preventDefault();
         return openEditModal(state.selectedId);
-      }
-      if (e.key === 'v' || e.key === 'V') {
-        e.preventDefault();
-        return toggleTheme();
       }
       if (e.key === 'd' || e.key === 'Backspace') {
         e.preventDefault();

@@ -16,6 +16,7 @@
     view: 'month', // 'month' | 'week' | 'agenda'
     theme: 'pc98', // 'pc98' | 'modern'
     anchor: new Date(),
+    cursorDate: '',
     events: [],
     tasks: [],
     showTasks: true,
@@ -262,6 +263,7 @@
       const ds = fmtDate(d);
       const other = d.getMonth() !== m ? 'other-month' : '';
       const isToday = ds === today ? 'today' : '';
+      const isCursor = ds === state.cursorDate ? 'cursor' : '';
       const items = itemsForDate(ds);
       const visible = items.slice(0, 3);
       const chips = visible
@@ -278,7 +280,7 @@
         })
         .join('');
       const more = items.length > 3 ? `<div class="more-chip">+${items.length - 3}件</div>` : '';
-      cells.push(`<div class="day-cell ${other} ${isToday}" data-date="${ds}"><span class="day-num">${d.getDate()}</span>${chips}${more}</div>`);
+      cells.push(`<div class="day-cell ${other} ${isToday} ${isCursor}" data-date="${ds}"><span class="day-num">${d.getDate()}</span>${chips}${more}</div>`);
     }
     $('month-grid').innerHTML = cells.join('');
   }
@@ -291,6 +293,7 @@
       d.setDate(start.getDate() + i);
       const ds = fmtDate(d);
       const isToday = ds === today ? 'today' : '';
+      const isCursor = ds === state.cursorDate ? 'cursor' : '';
       const items = itemsForDate(ds);
       const cards = items
         .map((it) => {
@@ -303,7 +306,7 @@
           return `<div class="week-card" style="border-left-color:${escapeHtml(ev.color || '#58a6ff')}" data-event="${escapeHtml(ev.id)}"><div class="wc-time">${escapeHtml(tm)}${ev.source === 'lark' ? ' · Lark' : ''}</div><div>${escapeHtml(ev.title)}</div></div>`;
         })
         .join('');
-      cols.push(`<div class="week-col ${isToday}"><div class="week-col-head" data-date="${ds}"><span>${d.getMonth() + 1}/${d.getDate()} (${WEEKDAYS[d.getDay()]})</span><span>＋</span></div>${cards}</div>`);
+      cols.push(`<div class="week-col ${isToday} ${isCursor}"><div class="week-col-head" data-date="${ds}"><span>${d.getMonth() + 1}/${d.getDate()} (${WEEKDAYS[d.getDay()]})</span><span>＋</span></div>${cards}</div>`);
     }
     $('week-grid').innerHTML = cols.join('');
   }
@@ -353,7 +356,8 @@
             </div>`;
           })
           .join('');
-        return `<div class="agenda-day"><div class="agenda-day-head"><span>${ds} (${WEEKDAYS[d.getDay()]})</span><span class="muted">${items.length}件</span></div>${rows}</div>`;
+        const isCursor = ds === state.cursorDate ? 'cursor' : '';
+        return `<div class="agenda-day ${isCursor}" data-date="${ds}"><div class="agenda-day-head"><span>${ds} (${WEEKDAYS[d.getDay()]})</span><span class="muted">${items.length}件</span></div>${rows}</div>`;
       })
       .join('');
   }
@@ -559,19 +563,95 @@
     showToast(state.theme === 'pc98' ? 'テーマ: PC-98 モード' : 'テーマ: モダン表示');
   }
 
+  function anyModalOpen() {
+    return (
+      !$('event-modal').classList.contains('hidden') ||
+      !$('lark-modal').classList.contains('hidden') ||
+      !$('help-modal').classList.contains('hidden') ||
+      !$('login-overlay').classList.contains('hidden')
+    );
+  }
+
+  function moveCursorDays(delta) {
+    const base = state.cursorDate || todayStr();
+    const d = new Date(`${base}T00:00:00`);
+    d.setDate(d.getDate() + delta);
+    state.cursorDate = fmtDate(d);
+    if (state.view === 'month') {
+      if (d.getMonth() !== state.anchor.getMonth() || d.getFullYear() !== state.anchor.getFullYear()) {
+        state.anchor = new Date(d.getFullYear(), d.getMonth(), 1);
+      }
+    } else if (state.view === 'week') {
+      const ws = getWeekStart(state.anchor);
+      const we = new Date(ws);
+      we.setDate(we.getDate() + 6);
+      if (d < ws || d > we) {
+        state.anchor = new Date(d);
+      }
+    }
+    render();
+  }
+
+  function moveAgendaCursor(dir) {
+    const start = fmtDate(new Date(state.anchor.getFullYear(), state.anchor.getMonth(), state.anchor.getDate()));
+    const dates = new Set();
+    for (const ev of state.events) {
+      const ds = eventDate(ev);
+      if (ds >= start) dates.add(ds);
+    }
+    if (state.showTasks) {
+      for (const t of state.tasks) {
+        if (t.target_date && t.target_date >= start) dates.add(t.target_date);
+      }
+    }
+    const sorted = Array.from(dates).sort();
+    if (!sorted.length) return;
+    const idx = sorted.indexOf(state.cursorDate);
+    const nextIdx = idx < 0 ? 0 : Math.max(0, Math.min(sorted.length - 1, idx + dir));
+    state.cursorDate = sorted[nextIdx];
+    render();
+  }
+
+  function openCursorDate() {
+    const ds = state.cursorDate || todayStr();
+    const ev = state.events.find((x) => eventDate(x) === ds);
+    if (ev) {
+      openEventModal(ev);
+    } else {
+      openEventModal(null, ds);
+    }
+  }
+
+  async function deleteCursorEvent() {
+    const ds = state.cursorDate || todayStr();
+    const ev = state.events.find((x) => eventDate(x) === ds);
+    if (!ev) {
+      showToast('この日に削除できる予定はありません');
+      return;
+    }
+    if (!window.confirm(`「${ev.title}」を削除しますか？`)) return;
+    state.editingId = ev.id;
+    await deleteEditingEvent();
+  }
+
   function bindEvents() {
     document.querySelectorAll('.tab-btn, .btab-btn').forEach((btn) => {
       btn.addEventListener('click', () => setView(btn.dataset.view));
     });
     $('btn-prev').addEventListener('click', () => shiftPeriod(-1));
     $('btn-next').addEventListener('click', () => shiftPeriod(1));
-    $('btn-today').addEventListener('click', () => { state.anchor = new Date(); render(); });
-    $('btn-new').addEventListener('click', () => openEventModal(null, todayStr()));
+    $('btn-today').addEventListener('click', () => {
+      state.anchor = new Date();
+      state.cursorDate = todayStr();
+      render();
+    });
+    $('btn-new').addEventListener('click', () => openEventModal(null, state.cursorDate || todayStr()));
     $('btn-theme').addEventListener('click', toggleTheme);
     $('btn-sync').addEventListener('click', () => syncAll(true));
     $('btn-lark-sync').addEventListener('click', syncLarkNow);
     $('btn-lark-setup').addEventListener('click', openLarkModal);
     $('lark-modal-close').addEventListener('click', () => $('lark-modal').classList.add('hidden'));
+    $('help-close').addEventListener('click', () => $('help-modal').classList.add('hidden'));
     $('lark-modal-sync').addEventListener('click', syncLarkNow);
     $('lark-oauth-login').addEventListener('click', startLarkOAuth);
     $('lark-oauth-disconnect').addEventListener('click', disconnectLarkOAuth);
@@ -607,18 +687,36 @@
       if (e.key === 'Escape') {
         closeEventModal();
         $('lark-modal').classList.add('hidden');
+        $('help-modal').classList.add('hidden');
         return;
       }
-      if (inInput) return;
-      if (e.key === 'n') { e.preventDefault(); openEventModal(null, todayStr()); }
-      else if (e.key === 't') { state.anchor = new Date(); render(); }
+      if (inInput || anyModalOpen()) return;
+      if (e.key === '?') { e.preventDefault(); $('help-modal').classList.remove('hidden'); }
+      else if (e.key === 'Tab') {
+        e.preventDefault();
+        const order = ['month', 'week', 'agenda'];
+        setView(order[(order.indexOf(state.view) + 1) % order.length]);
+      } else if (e.key === 'ArrowLeft' || e.key === 'h') { e.preventDefault(); if (state.view !== 'agenda') moveCursorDays(-1); }
+      else if (e.key === 'ArrowRight' || e.key === 'l') { e.preventDefault(); if (state.view !== 'agenda') moveCursorDays(1); }
+      else if (e.key === 'ArrowUp' || e.key === 'k') {
+        e.preventDefault();
+        if (state.view === 'agenda') moveAgendaCursor(-1);
+        else moveCursorDays(-7);
+      } else if (e.key === 'ArrowDown' || e.key === 'j') {
+        e.preventDefault();
+        if (state.view === 'agenda') moveAgendaCursor(1);
+        else moveCursorDays(7);
+      } else if (e.key === 'Enter') { e.preventDefault(); openCursorDate(); }
+      else if (e.key === 'n') { e.preventDefault(); openEventModal(null, state.cursorDate || todayStr()); }
+      else if (e.key === 'd') { e.preventDefault(); deleteCursorEvent(); }
+      else if (e.key === '[' || e.key === 'PageUp') { e.preventDefault(); shiftPeriod(-1); }
+      else if (e.key === ']' || e.key === 'PageDown') { e.preventDefault(); shiftPeriod(1); }
+      else if (e.key === 't') { state.anchor = new Date(); state.cursorDate = todayStr(); render(); }
       else if (e.key === 'm') setView('month');
       else if (e.key === 'w') setView('week');
       else if (e.key === 'a') setView('agenda');
       else if (e.key === 'v' || e.key === 'V') toggleTheme();
       else if (e.key === 's') syncLarkNow();
-      else if (e.key === 'ArrowLeft') shiftPeriod(-1);
-      else if (e.key === 'ArrowRight') shiftPeriod(1);
     });
   }
 
@@ -628,6 +726,7 @@
     }
     const savedTheme = localStorage.getItem(LS_THEME_KEY) || 'pc98';
     applyTheme(savedTheme);
+    state.cursorDate = todayStr();
     state.proxyUrl = (localStorage.getItem(LS_PROXY_KEY) || DEFAULT_PROXY_URL).trim();
     state.token = (localStorage.getItem(LS_TOKEN_KEY) || '').trim();
     loadCache();

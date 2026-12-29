@@ -172,6 +172,28 @@
     </div>
   </div>
 
+  <!-- Keyboard Shortcut Help Modal (?) -->
+  <div id="help-modal" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <h2>CAL-98 キーボードショートカット</h2>
+      <div class="shortcut-grid">
+        <div><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> / <kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd></div><div>日付カーソルを移動</div>
+        <div><kbd>Enter</kbd></div><div>選択日の予定を開く / なければ新規作成</div>
+        <div><kbd>n</kbd></div><div>選択日に新規予定を追加</div>
+        <div><kbd>d</kbd></div><div>選択日の先頭の予定を削除</div>
+        <div><kbd>[</kbd> / <kbd>]</kbd> / <kbd>PgUp</kbd><kbd>PgDn</kbd></div><div>前の期間 / 次の期間へ移動</div>
+        <div><kbd>t</kbd></div><div>今日へ移動</div>
+        <div><kbd>Tab</kbd> / <kbd>m</kbd> <kbd>w</kbd> <kbd>a</kbd></div><div>表示切替（月 / 週 / 予定一覧）</div>
+        <div><kbd>s</kbd></div><div>Lark双方向同期</div>
+        <div><kbd>v</kbd></div><div>テーマ切替（PC-98 / モダン）</div>
+        <div><kbd>?</kbd> / <kbd>Esc</kbd></div><div>ヘルプ表示 / モーダルを閉じる</div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="help-close" class="btn primary">閉じる (Esc)</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="./app.js"></script>
