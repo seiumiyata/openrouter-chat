@@ -3473,6 +3473,13 @@ mod app {
                 }
                 GameMode::Wiz98 => {
                     let mut st = state.borrow_mut();
+                    if key == "v" || key == "V" {
+                        ev.prevent_default();
+                        st.wiz_98.toggle_style();
+                        save_setting(WIZ_SAVE_KEY, &st.wiz_98.to_save_json());
+                        draw_canvas(&st);
+                        return;
+                    }
                     let wv = st.wiz_98.view;
                     match wv {
                         WizView::Town => match key.as_str() {

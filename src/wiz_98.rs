@@ -558,6 +558,8 @@ struct WizSaveData {
     battles_won: u32,
     midboss_defeated: bool,
     boss_defeated: bool,
+    #[serde(default)]
+    modern_style: bool,
 }
 
 fn default_return_scrolls() -> u32 {
@@ -599,6 +601,7 @@ pub struct Wiz98 {
     pub steps_since_battle: u32,
     pub game_over: bool,
     pub victory: bool,
+    pub modern_style: bool,
     pub logs: Vec<String>,
 }
 
@@ -643,12 +646,19 @@ impl Wiz98 {
             steps_since_battle: 0,
             game_over: false,
             victory: false,
+            modern_style: false,
             logs: Vec::new(),
         };
         g.generate_floor(1);
-        g.log("リルガミン城下町へようこそ。1で迷宮、2〜5で各施設へ！");
+        g.log("リルガミン城下町へようこそ。1で迷宮、2〜5で各施設、[V]で表示切替！");
         g.log("目的: B5Fの死神とB10Fの「黒炎の古竜」を討伐せよ。");
         g
+    }
+
+    pub fn toggle_style(&mut self) {
+        self.modern_style = !self.modern_style;
+        let label = if self.modern_style { "最新ゲーム風" } else { "PC-98クラシック風" };
+        self.log(&format!("表示スタイルを「{label}」に切り替えました。"));
     }
 
     pub fn to_save_json(&self) -> String {
@@ -677,6 +687,7 @@ impl Wiz98 {
             battles_won: self.battles_won,
             midboss_defeated: self.midboss_defeated,
             boss_defeated: self.boss_defeated,
+            modern_style: self.modern_style,
         };
         serde_json::to_string(&data).unwrap_or_default()
     }
@@ -733,6 +744,7 @@ impl Wiz98 {
             steps_since_battle: 0,
             game_over: false,
             victory: false,
+            modern_style: d.modern_style,
             logs: Vec::new(),
         };
         g.log(format!("セーブデータを読み込みました (B{}F / {}G)", g.floor, g.gold));
@@ -2036,41 +2048,75 @@ impl Wiz98 {
 
     #[cfg(target_arch = "wasm32")]
     fn draw_party_and_log(&self, ctx: &web_sys::CanvasRenderingContext2d) {
-        ctx.set_fill_style_str("#080818");
+        let modern = self.modern_style;
+        ctx.set_fill_style_str(if modern { "#101420" } else { "#080818" });
         ctx.fill_rect(10.0, 282.0, 620.0, 108.0);
-        ctx.set_stroke_style_str("#54ffff");
+        ctx.set_stroke_style_str(if modern { "#c9a45c" } else { "#54ffff" });
+        ctx.set_line_width(if modern { 1.5 } else { 1.0 });
         ctx.stroke_rect(10.0, 282.0, 620.0, 108.0);
+        if modern {
+            ctx.set_stroke_style_str("rgba(201,164,92,0.28)");
+            ctx.stroke_rect(13.0, 285.0, 614.0, 102.0);
+        }
         for (i, m) in self.party.iter().enumerate() {
             let x = 18.0 + i as f64 * 154.0;
             let st = m.status_tag();
-            let col = if st == "DEAD" { "#ff4d4d" } else if st != "OK" { "#ffaa44" } else { "#54ff54" };
+            let col = if st == "DEAD" { "#ff5252" } else if st != "OK" { "#ffaa44" } else if modern { "#7ee787" } else { "#54ff54" };
             ctx.set_font("bold 11px monospace");
-            ctx.set_fill_style_str("#ffff54");
-            let _ = ctx.fill_text(&format!("{} ({}L{})", m.name, m.job.label(), m.lv), x, 298.0);
+            ctx.set_fill_style_str(if modern { "#f4d799" } else { "#ffff54" });
+            let _ = ctx.fill_text(&format!("{} ({}L{})", m.name, m.job.label(), m.lv), x, 297.0);
             ctx.set_fill_style_str(col);
-            let _ = ctx.fill_text(&format!("{}/{} MP:{}/{} [{}]", m.hp, m.max_hp, m.mp, m.max_mp, st), x, 313.0);
+            let _ = ctx.fill_text(&format!("{}/{} MP:{}/{} [{}]", m.hp, m.max_hp, m.mp, m.max_mp, st), x, 311.0);
+            if modern {
+                let bw = 138.0;
+                let hp_f = (m.hp.max(0) as f64 / m.max_hp.max(1) as f64).clamp(0.0, 1.0);
+                let mp_f = (m.mp.max(0) as f64 / m.max_mp.max(1) as f64).clamp(0.0, 1.0);
+                ctx.set_fill_style_str("rgba(0,0,0,0.65)");
+                ctx.fill_rect(x, 314.0, bw * 0.62, 3.5);
+                ctx.fill_rect(x + bw * 0.66, 314.0, bw * 0.34, 3.5);
+                ctx.set_fill_style_str(if hp_f < 0.3 { "#ff5252" } else { "#4cd16d" });
+                ctx.fill_rect(x, 314.0, bw * 0.62 * hp_f, 3.5);
+                ctx.set_fill_style_str("#56b6f5");
+                ctx.fill_rect(x + bw * 0.66, 314.0, bw * 0.34 * mp_f, 3.5);
+            }
         }
-        ctx.set_stroke_style_str("#2a3b8c");
+        ctx.set_stroke_style_str(if modern { "rgba(201,164,92,0.35)" } else { "#2a3b8c" });
         ctx.begin_path();
-        ctx.move_to(18.0, 320.0);
-        ctx.line_to(622.0, 320.0);
+        ctx.move_to(18.0, 321.0);
+        ctx.line_to(622.0, 321.0);
         ctx.stroke();
         ctx.set_font("11px monospace");
         for (i, line) in self.logs.iter().enumerate() {
-            let y = 335.0 + i as f64 * 14.0;
+            let y = 336.0 + i as f64 * 14.0;
             ctx.set_fill_style_str(if i + 1 == self.logs.len() { "#ffffff" } else { "#9c9cb0" });
             let _ = ctx.fill_text(line, 18.0, y);
         }
+        ctx.set_line_width(1.0);
     }
 
     #[cfg(target_arch = "wasm32")]
     fn draw_town_ui(&self, ctx: &web_sys::CanvasRenderingContext2d) {
-        ctx.set_fill_style_str("#040410");
+        let modern = self.modern_style;
+        ctx.set_fill_style_str(if modern { "#090b12" } else { "#040410" });
         ctx.fill_rect(0.0, 0.0, 640.0, 400.0);
-        ctx.set_stroke_style_str("#54ffff");
+        ctx.set_stroke_style_str(if modern { "#c9a45c" } else { "#54ffff" });
+        ctx.set_line_width(if modern { 1.5 } else { 1.0 });
         ctx.stroke_rect(10.0, 10.0, 620.0, 264.0);
-        ctx.set_fill_style_str("#08081c");
+        ctx.set_fill_style_str(if modern { "#121624" } else { "#08081c" });
         ctx.fill_rect(11.0, 11.0, 618.0, 262.0);
+        if modern {
+            ctx.set_stroke_style_str("rgba(201,164,92,0.28)");
+            ctx.stroke_rect(14.0, 14.0, 612.0, 256.0);
+        }
+        // Style mode badge (top-right inside town frame)
+        ctx.set_font("bold 10px monospace");
+        ctx.set_fill_style_str(if modern { "#f4d799" } else { "#54ffff" });
+        let _ = ctx.fill_text(
+            if modern { "[V] 最新ゲーム風" } else { "[V] PC-98風" },
+            516.0,
+            26.0,
+        );
+        ctx.set_line_width(1.0);
 
         if self.view == WizView::CreateChar {
             self.draw_creator_ui(ctx);
@@ -2378,7 +2424,8 @@ impl Wiz98 {
             self.draw_town_ui(ctx);
             return;
         }
-        ctx.set_fill_style_str("#04040a");
+        let modern = self.modern_style;
+        ctx.set_fill_style_str(if modern { "#090b12" } else { "#04040a" });
         ctx.fill_rect(0.0, 0.0, 640.0, 400.0);
 
         let vx = 10.0;
@@ -2398,18 +2445,45 @@ impl Wiz98 {
             let _ = ctx.fill_text("DARK ZONE — 漆黒の闇", vx + 114.0, vy + 132.0);
         } else {
             let (ceil_col, floor_col, wall_colors, side_colors, edge_col) = if self.floor >= 10 {
-                ("#1a0709", "#240c0c", ["#6b1c1c", "#4f1414", "#380d0d", "#240808"], ["#521515", "#3b0e0e", "#280909", "#1a0606"], "#ff5c5c")
+                ("#1a0709", "#240c0c", ["#6b1c1c", "#4f1414", "#380d0d", "#240808"], ["#521515", "#3b0e0e", "#280909", "#1a0606"], if modern { "#c9685c" } else { "#ff5c5c" })
             } else if self.floor >= 7 {
-                ("#0d0818", "#161022", ["#3f246b", "#2f1a52", "#22123c", "#160b28"], ["#301b52", "#23133d", "#180d2a", "#10081c"], "#a86bff")
+                ("#0d0818", "#161022", ["#3f246b", "#2f1a52", "#22123c", "#160b28"], ["#301b52", "#23133d", "#180d2a", "#10081c"], if modern { "#9e7cc9" } else { "#a86bff" })
             } else if self.floor >= 4 {
-                ("#071412", "#0f1c18", ["#1c5a4f", "#14423b", "#0e2f2a", "#081e1b"], ["#15453c", "#0f332c", "#0a241f", "#061714"], "#42d9b8")
+                ("#071412", "#0f1c18", ["#1c5a4f", "#14423b", "#0e2f2a", "#081e1b"], ["#15453c", "#0f332c", "#0a241f", "#061714"], if modern { "#4ca896" } else { "#42d9b8" })
             } else {
-                ("#0b0c18", "#141219", ["#25337a", "#1c265e", "#141b44", "#0d122e"], ["#1b255c", "#141c46", "#0e1432", "#090d20"], "#5e84ff")
+                ("#0b0c18", "#141219", ["#25337a", "#1c265e", "#141b44", "#0d122e"], ["#1b255c", "#141c46", "#0e1432", "#090d20"], if modern { "#7388b8" } else { "#5e84ff" })
             };
-            ctx.set_fill_style_str(ceil_col);
-            ctx.fill_rect(vx, vy, vw, vh * 0.5);
-            ctx.set_fill_style_str(floor_col);
-            ctx.fill_rect(vx, vy + vh * 0.5, vw, vh * 0.5);
+            if modern {
+                // Atmospheric depth-graded ceiling & floor fading toward the horizon
+                let cg = ctx.create_linear_gradient(0.0, vy, 0.0, vy + vh * 0.5);
+                let _ = cg.add_color_stop(0.0, ceil_col);
+                let _ = cg.add_color_stop(1.0, "#05060b");
+                ctx.set_fill_style_canvas_gradient(&cg);
+                ctx.fill_rect(vx, vy, vw, vh * 0.5);
+
+                let fg = ctx.create_linear_gradient(0.0, vy + vh * 0.5, 0.0, vy + vh);
+                let _ = fg.add_color_stop(0.0, "#05060b");
+                let _ = fg.add_color_stop(1.0, floor_col);
+                ctx.set_fill_style_canvas_gradient(&fg);
+                ctx.fill_rect(vx, vy + vh * 0.5, vw, vh * 0.5);
+
+                // Subtle warm torchlight center bounce
+                let rg = ctx.create_radial_gradient(
+                    vx + vw * 0.5, vy + vh * 0.54, 10.0,
+                    vx + vw * 0.5, vy + vh * 0.54, 210.0,
+                );
+                if let Ok(g) = rg {
+                    let _ = g.add_color_stop(0.0, "rgba(255,205,130,0.12)");
+                    let _ = g.add_color_stop(1.0, "rgba(0,0,0,0.0)");
+                    ctx.set_fill_style_canvas_gradient(&g);
+                    ctx.fill_rect(vx, vy, vw, vh);
+                }
+            } else {
+                ctx.set_fill_style_str(ceil_col);
+                ctx.fill_rect(vx, vy, vw, vh * 0.5);
+                ctx.set_fill_style_str(floor_col);
+                ctx.fill_rect(vx, vy + vh * 0.5, vw, vh * 0.5);
+            }
 
             let rects = [
                 (vx, vy, vw, vh),
@@ -2429,7 +2503,7 @@ impl Wiz98 {
                 let (ox, oy, ow, oh) = rects[d];
                 let (ix, iy, iw, ih) = rects[d + 1];
 
-                ctx.set_stroke_style_str("#2a2c40");
+                ctx.set_stroke_style_str(if modern { "rgba(255,225,175,0.12)" } else { "#2a2c40" });
                 ctx.begin_path();
                 ctx.move_to(ox, oy + oh);
                 ctx.line_to(ix, iy + ih);
@@ -2446,8 +2520,18 @@ impl Wiz98 {
                     ctx.line_to(ox, oy + oh);
                     ctx.close_path();
                     ctx.fill();
-                    ctx.set_stroke_style_str(edge_col);
-                    ctx.stroke();
+                    if modern {
+                        let sg = ctx.create_linear_gradient(ox, 0.0, ix, 0.0);
+                        let _ = sg.add_color_stop(0.0, "rgba(255,220,170,0.09)");
+                        let _ = sg.add_color_stop(1.0, "rgba(0,0,0,0.52)");
+                        ctx.set_fill_style_canvas_gradient(&sg);
+                        ctx.fill();
+                        ctx.set_stroke_style_str("rgba(0,0,0,0.45)");
+                        ctx.stroke();
+                    } else {
+                        ctx.set_stroke_style_str(edge_col);
+                        ctx.stroke();
+                    }
                 }
                 if self.tile_at(cx + rdx, cy + rdy) == WizTile::Wall {
                     ctx.set_fill_style_str(side_colors[d]);
@@ -2458,30 +2542,74 @@ impl Wiz98 {
                     ctx.line_to(ox + ow, oy + oh);
                     ctx.close_path();
                     ctx.fill();
-                    ctx.set_stroke_style_str(edge_col);
-                    ctx.stroke();
+                    if modern {
+                        let sg = ctx.create_linear_gradient(ox + ow, 0.0, ix + iw, 0.0);
+                        let _ = sg.add_color_stop(0.0, "rgba(255,220,170,0.09)");
+                        let _ = sg.add_color_stop(1.0, "rgba(0,0,0,0.52)");
+                        ctx.set_fill_style_canvas_gradient(&sg);
+                        ctx.fill();
+                        ctx.set_stroke_style_str("rgba(0,0,0,0.45)");
+                        ctx.stroke();
+                    } else {
+                        ctx.set_stroke_style_str(edge_col);
+                        ctx.stroke();
+                    }
                 }
                 let ahead = self.tile_at(cx + fdx, cy + fdy);
                 match ahead {
                     WizTile::Wall => {
                         ctx.set_fill_style_str(wall_colors[d]);
                         ctx.fill_rect(ix, iy, iw, ih);
-                        ctx.set_stroke_style_str(edge_col);
-                        ctx.stroke_rect(ix, iy, iw, ih);
-                        ctx.set_stroke_style_str("rgba(0,0,0,0.45)");
-                        for r in 1..4 {
-                            let ly = iy + (ih / 4.0) * r as f64;
-                            ctx.begin_path();
-                            ctx.move_to(ix, ly);
-                            ctx.line_to(ix + iw, ly);
-                            ctx.stroke();
+                        if modern {
+                            // Subtle stone shade gradient + vertical pilaster trim
+                            let wg = ctx.create_linear_gradient(ix, iy, ix, iy + ih);
+                            let _ = wg.add_color_stop(0.0, "rgba(255,235,200,0.10)");
+                            let _ = wg.add_color_stop(0.5, "rgba(0,0,0,0.0)");
+                            let _ = wg.add_color_stop(1.0, "rgba(0,0,0,0.46)");
+                            ctx.set_fill_style_canvas_gradient(&wg);
+                            ctx.fill_rect(ix, iy, iw, ih);
+                            // Masonry horizontal rows
+                            ctx.set_stroke_style_str("rgba(0,0,0,0.34)");
+                            for r in 1..4 {
+                                let ly = iy + (ih / 4.0) * r as f64;
+                                ctx.begin_path();
+                                ctx.move_to(ix, ly);
+                                ctx.line_to(ix + iw, ly);
+                                ctx.stroke();
+                            }
+                            // Side pilaster stone columns
+                            ctx.set_fill_style_str("rgba(0,0,0,0.22)");
+                            ctx.fill_rect(ix, iy, (iw * 0.06).max(2.0), ih);
+                            ctx.fill_rect(ix + iw - (iw * 0.06).max(2.0), iy, (iw * 0.06).max(2.0), ih);
+                            // Base trim lip
+                            ctx.set_fill_style_str("rgba(255,255,255,0.06)");
+                            ctx.fill_rect(ix, iy, iw, 2.0);
+                            ctx.set_stroke_style_str("rgba(0,0,0,0.55)");
+                            ctx.stroke_rect(ix, iy, iw, ih);
+                        } else {
+                            ctx.set_stroke_style_str(edge_col);
+                            ctx.stroke_rect(ix, iy, iw, ih);
+                            ctx.set_stroke_style_str("rgba(0,0,0,0.45)");
+                            for r in 1..4 {
+                                let ly = iy + (ih / 4.0) * r as f64;
+                                ctx.begin_path();
+                                ctx.move_to(ix, ly);
+                                ctx.line_to(ix + iw, ly);
+                                ctx.stroke();
+                            }
                         }
                     }
                     WizTile::Door => {
                         ctx.set_fill_style_str("#5c3a21");
                         ctx.fill_rect(ix + iw * 0.25, iy + ih * 0.18, iw * 0.5, ih * 0.82);
-                        ctx.set_stroke_style_str("#c49a6c");
+                        ctx.set_stroke_style_str(if modern { "#d4af6e" } else { "#c49a6c" });
                         ctx.stroke_rect(ix + iw * 0.25, iy + ih * 0.18, iw * 0.5, ih * 0.82);
+                        if modern {
+                            ctx.set_fill_style_str("#e2c275");
+                            ctx.begin_path();
+                            let _ = ctx.arc(ix + iw * 0.66, iy + ih * 0.62, (iw * 0.025).max(1.5), 0.0, std::f64::consts::TAU);
+                            ctx.fill();
+                        }
                     }
                     WizTile::Chest => {
                         ctx.set_fill_style_str("#8f5212");
@@ -2514,6 +2642,20 @@ impl Wiz98 {
                         ctx.stroke();
                     }
                     _ => {}
+                }
+            }
+
+            if modern {
+                // Soft edge vignette framing the 3D dungeon view
+                let vig = ctx.create_radial_gradient(
+                    vx + vw * 0.5, vy + vh * 0.5, vh * 0.32,
+                    vx + vw * 0.5, vy + vh * 0.5, vw * 0.68,
+                );
+                if let Ok(vg) = vig {
+                    let _ = vg.add_color_stop(0.0, "rgba(0,0,0,0.0)");
+                    let _ = vg.add_color_stop(1.0, "rgba(0,0,0,0.52)");
+                    ctx.set_fill_style_canvas_gradient(&vg);
+                    ctx.fill_rect(vx, vy, vw, vh);
                 }
             }
         }
@@ -2558,7 +2700,7 @@ impl Wiz98 {
             let count = self.enemies.len();
             for (i, e) in self.enemies.iter().enumerate() {
                 let cx = vx + vw * ((i as f64 + 0.5) / count as f64);
-                ctx.set_fill_style_str("rgba(0,0,0,0.5)");
+                ctx.set_fill_style_str("rgba(0,0,0,0.52)");
                 ctx.begin_path();
                 let _ = ctx.ellipse(cx, vy + 234.0, 50.0, 12.0, 0.0, 0.0, std::f64::consts::TAU);
                 ctx.fill();
@@ -2571,12 +2713,12 @@ impl Wiz98 {
                     WizMonsterKind::Dragon => &sprites.wiz_dragon,
                 };
                 let sz = if e.is_boss { 205.0 } else if count == 1 { 172.0 } else if count == 2 { 142.0 } else { 116.0 };
-                let _ = crate::sprites::SpriteBank::draw_sprite(ctx, img, cx, vy + 236.0, sz, sz, false);
+                let _ = crate::sprites::SpriteBank::draw_sprite(ctx, img, cx, vy + 236.0, sz, sz, !modern);
             }
             // Top bar enemy HP list
-            ctx.set_fill_style_str("rgba(10,8,20,0.85)");
+            ctx.set_fill_style_str(if modern { "rgba(12,16,28,0.88)" } else { "rgba(10,8,20,0.85)" });
             ctx.fill_rect(vx + 10.0, vy + 6.0, 380.0, 26.0 + (count as f64 - 1.0) * 14.0);
-            ctx.set_stroke_style_str("#ff5c33");
+            ctx.set_stroke_style_str(if modern { "#c9a45c" } else { "#ff5c33" });
             ctx.stroke_rect(vx + 10.0, vy + 6.0, 380.0, 26.0 + (count as f64 - 1.0) * 14.0);
             ctx.set_font("bold 11px monospace");
             for (i, e) in self.enemies.iter().enumerate() {
@@ -2585,21 +2727,33 @@ impl Wiz98 {
                 let arrow = if i == 0 { "▶" } else { " " };
                 let slp = if e.asleep { " [眠]" } else { "" };
                 let _ = ctx.fill_text(&format!("{arrow}{}  HP:{}/{}{slp}", e.name, e.hp.max(0), e.max_hp), vx + 16.0, y);
+                if modern {
+                    let hf = (e.hp.max(0) as f64 / e.max_hp.max(1) as f64).clamp(0.0, 1.0);
+                    ctx.set_fill_style_str("rgba(0,0,0,0.65)");
+                    ctx.fill_rect(vx + 286.0, y - 8.0, 96.0, 6.0);
+                    ctx.set_fill_style_str(if e.is_boss { "#ff4757" } else { "#e66767" });
+                    ctx.fill_rect(vx + 286.0, y - 8.0, 96.0 * hf, 6.0);
+                }
             }
         }
 
         ctx.restore();
-        ctx.set_stroke_style_str("#54ffff");
+        ctx.set_stroke_style_str(if modern { "#c9a45c" } else { "#54ffff" });
+        ctx.set_line_width(if modern { 1.5 } else { 1.0 });
         ctx.stroke_rect(vx, vy, vw, vh);
 
         // --- Right Panel: 16x16 Automap ---
-        ctx.set_fill_style_str("#080818");
+        ctx.set_fill_style_str(if modern { "#101420" } else { "#080818" });
         ctx.fill_rect(420.0, 10.0, 210.0, 264.0);
-        ctx.set_stroke_style_str("#54ffff");
+        ctx.set_stroke_style_str(if modern { "#c9a45c" } else { "#54ffff" });
         ctx.stroke_rect(420.0, 10.0, 210.0, 264.0);
-        ctx.set_font("bold 12px monospace");
-        ctx.set_fill_style_str("#ffff54");
-        let _ = ctx.fill_text(&format!("B{}F X:{:02} Y:{:02} [{}]", self.floor, self.px, self.py, self.dir.label()), 430.0, 28.0);
+        ctx.set_line_width(1.0);
+        ctx.set_font("bold 11px monospace");
+        ctx.set_fill_style_str(if modern { "#f4d799" } else { "#ffff54" });
+        let _ = ctx.fill_text(&format!("B{}F ({:02},{:02}) [{}]", self.floor, self.px, self.py, self.dir.label()), 428.0, 28.0);
+        ctx.set_font("bold 9px monospace");
+        ctx.set_fill_style_str(if modern { "#8ecae6" } else { "#54ffff" });
+        let _ = ctx.fill_text(if modern { "[V]最新" } else { "[V]PC98" }, 578.0, 28.0);
 
         let mx0 = 434.0;
         let my0 = 38.0;
@@ -2608,11 +2762,11 @@ impl Wiz98 {
             for x in 0..MAP_W {
                 let i = Self::idx(x, y);
                 if !self.explored[i] {
-                    ctx.set_fill_style_str("#050510");
+                    ctx.set_fill_style_str(if modern { "#090c14" } else { "#050510" });
                 } else {
                     let col = match self.tiles[i] {
-                        WizTile::Wall => "#2a3b8c",
-                        WizTile::Floor => "#151526",
+                        WizTile::Wall => if modern { "#344675" } else { "#2a3b8c" },
+                        WizTile::Floor => if modern { "#1b2030" } else { "#151526" },
                         WizTile::Door => "#8c5a32",
                         WizTile::StairsUp => "#54ffaa",
                         WizTile::StairsDown => "#ffd84d",
@@ -2627,12 +2781,27 @@ impl Wiz98 {
                 ctx.fill_rect(mx0 + x as f64 * cell, my0 + y as f64 * cell, cell - 1.0, cell - 1.0);
             }
         }
-        let pmx = mx0 + self.px as f64 * cell + cell * 0.5;
-        let pmy = my0 + self.py as f64 * cell + cell * 0.5;
-        ctx.set_fill_style_str("#54ff54");
+
+        // Player directional arrow / triangle on automap
+        let pmx = mx0 + self.px as f64 * cell + (cell - 1.0) * 0.5;
+        let pmy = my0 + self.py as f64 * cell + (cell - 1.0) * 0.5;
+        let (fdx, fdy) = self.dir.dx_dy();
+        let ang = (fdy as f64).atan2(fdx as f64);
+        ctx.save();
+        let _ = ctx.translate(pmx, pmy);
+        let _ = ctx.rotate(ang);
         ctx.begin_path();
-        let _ = ctx.arc(pmx, pmy, 3.2, 0.0, std::f64::consts::TAU);
+        ctx.move_to(5.4, 0.0);    // sharp tip pointing forward
+        ctx.line_to(-4.2, -3.9);  // rear left wing
+        ctx.line_to(-2.1, 0.0);   // notched tail center
+        ctx.line_to(-4.2, 3.9);   // rear right wing
+        ctx.close_path();
+        ctx.set_fill_style_str(if modern { "#ffd84d" } else { "#54ff54" });
         ctx.fill();
+        ctx.set_stroke_style_str("#04040a");
+        ctx.set_line_width(1.2);
+        ctx.stroke();
+        ctx.restore();
 
         ctx.set_font("10px monospace");
         ctx.set_fill_style_str("#f0e6d2");
@@ -2643,19 +2812,19 @@ impl Wiz98 {
         self.draw_party_and_log(ctx);
 
         let cmd = if self.game_over {
-            "[R] 再挑戦  [T] 町へ"
+            "[R]再挑戦 [T]町へ [V]表示"
         } else if self.victory {
-            "★CLEAR! [R] もう一回 [T] 町へ"
+            "★CLEAR! [R]再挑戦 [T]町へ [V]表示"
         } else if !self.enemies.is_empty() {
-            "[1]攻 [2]炎 [3]雷 [4]回 [5]浄 [6]逃 [7]眠 [8]防 [Tab]対象"
+            "[1]攻 [2]炎 [3]雷 [4]回 [5]浄 [6]逃 [7]眠 [8]防 [Tab]対象 [V]表示"
         } else if self.pending_trap.is_some() {
-            "[1]解除 [2]強制開封 [3]立ち去る"
+            "[1]解除 [2]強制開封 [3]立ち去る [V]表示"
         } else {
-            "[↑W]前進 [←→AD]旋回 [<>]階段 [C]休 [P]薬 [T]帰還"
+            "[↑W]前 [←→AD]旋 [<>]階 [C]休 [P]薬 [T]帰 [V]表示"
         };
         ctx.set_font("bold 10px monospace");
-        ctx.set_fill_style_str("#54ffff");
-        let _ = ctx.fill_text(cmd, 304.0, 385.0);
+        ctx.set_fill_style_str(if modern { "#f4d799" } else { "#54ffff" });
+        let _ = ctx.fill_text(cmd, 290.0, 385.0);
     }
 }
 
