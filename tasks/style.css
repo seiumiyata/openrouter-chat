@@ -967,4 +967,199 @@ kbd {
   box-shadow: 0 0 0 2px var(--accent-dim);
 }
 
+/* =================================================================
+   PC-98 Classic 16-color CRT Theme (default, toggled via #btn-theme)
+   ================================================================= */
+body.theme-pc98 {
+  --bg: #000000;
+  --surface: #000000;
+  --surface-2: #000033;
+  --border: #00aaaa;
+  --text: #e6e6e6;
+  --muted: #66cccc;
+  --accent: #00ffff;
+  --accent-dim: #003333;
+  --green: #00ff00;
+  --red: #ff3333;
+  --indigo: #ff55ff;
+  --yellow: #ffff00;
+  font-family: "BIZ UDGothic", "MS Gothic", "Noto Sans Mono CJK JP", ui-monospace, SFMono-Regular, Menlo, monospace;
+  background-color: #000000;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0) 0px,
+    rgba(255, 255, 255, 0) 2px,
+    rgba(0, 255, 255, 0.03) 3px
+  );
+}
+
+body.theme-pc98 * {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  font-family: inherit;
+}
+
+body.theme-pc98 .topbar {
+  background: #000088;
+  backdrop-filter: none;
+  border-bottom: 2px solid #00ffff;
+}
+body.theme-pc98 .brand {
+  color: #ffff00;
+  letter-spacing: 0.08em;
+}
+body.theme-pc98 .brand::before { content: "["; color: #00ffff; }
+body.theme-pc98 .brand::after { content: "]"; color: #00ffff; }
+
+body.theme-pc98 .sync-badge {
+  background: #000000;
+  border: 1px solid #00aaaa;
+  color: #00ffff;
+}
+body.theme-pc98 .sync-badge.ok {
+  border-color: #00ff00;
+  color: #00ff00;
+}
+
+body.theme-pc98 .tab-btn {
+  background: #000000;
+  border: 1px solid #00aaaa;
+  color: #00ffff;
+}
+body.theme-pc98 .tab-btn.active {
+  background: #00ffff;
+  border-color: #00ffff;
+  color: #000000;
+  font-weight: 800;
+}
+body.theme-pc98 .tab-btn.active .count-pill {
+  background: #000000;
+  color: #ffff00;
+}
+
+body.theme-pc98 .icon-btn,
+body.theme-pc98 .btn,
+body.theme-pc98 .mini-btn,
+body.theme-pc98 .check-btn {
+  background: #000044;
+  border: 1px solid #00ffff;
+  color: #ffffff;
+}
+body.theme-pc98 .icon-btn:hover,
+body.theme-pc98 .btn:hover,
+body.theme-pc98 .mini-btn:hover {
+  background: #00ffff;
+  color: #000000;
+}
+body.theme-pc98 .btn.primary {
+  background: #ffff00;
+  border-color: #ffff00;
+  color: #000000;
+  font-weight: 800;
+}
+body.theme-pc98 .btn.ghost {
+  background: #000000;
+  border-color: #00aaaa;
+  color: #00ffff;
+}
+body.theme-pc98 .check-btn.checked {
+  background: #00ff00;
+  border-color: #00ff00;
+  color: #000000;
+}
+body.theme-pc98 .mini-btn.p1 { border-color: #ff3333; color: #ff6666; }
+body.theme-pc98 .mini-btn.p2 { border-color: #ffff00; color: #ffff00; }
+body.theme-pc98 .mini-btn.p3 { border-color: #00aaaa; color: #66cccc; }
+body.theme-pc98 .mini-btn.today-on { background: #003333; border-color: #00ffff; color: #00ffff; }
+body.theme-pc98 .mini-btn.danger { border-color: #ff3333; color: #ff6666; }
+
+body.theme-pc98 .add-bar input {
+  background: #000022;
+  border: 1px solid #00ffff;
+  color: #ffffff;
+}
+body.theme-pc98 .ai-toolbar .btn {
+  border-color: #ff55ff;
+  color: #ff99ff;
+  background: #180018;
+}
+body.theme-pc98 .ai-toolbar .btn:hover {
+  background: #ff55ff;
+  color: #000000;
+}
+
+body.theme-pc98 .task-row {
+  background: #000000;
+  border: 1px solid #00aaaa;
+}
+body.theme-pc98 .task-row.selected {
+  background: #001f33;
+  border: 2px solid #ffff00;
+}
+body.theme-pc98 .task-row.overdue {
+  border-color: #ff3333;
+}
+body.theme-pc98 .task-row.done .task-title {
+  color: #668888;
+}
+body.theme-pc98 .done-divider {
+  color: #ffff00;
+  border-bottom: 1px dashed #00aaaa;
+}
+body.theme-pc98 .pill {
+  background: #001122;
+  border: 1px solid #00aaaa;
+  color: #66cccc;
+}
+body.theme-pc98 .pill.tag { border-color: #00ff00; color: #66ff66; }
+body.theme-pc98 .pill.repeat { border-color: #ff55ff; color: #ff99ff; }
+body.theme-pc98 .pill.memo { border-color: #ffff00; color: #ffff00; background: #222200; }
+body.theme-pc98 .pill.overdue { border-color: #ff3333; color: #ff6666; }
+body.theme-pc98 .pill.today { border-color: #00ffff; color: #00ffff; }
+
+body.theme-pc98 .panel,
+body.theme-pc98 .overdue-banner,
+body.theme-pc98 .ai-suggest-bar {
+  background: #000022;
+  border: 1px solid #00ffff;
+}
+body.theme-pc98 .modal-card {
+  background: #000000;
+  border: 2px solid #00ffff;
+  outline: 2px solid #000088;
+}
+body.theme-pc98 .modal-card h2,
+body.theme-pc98 .login-title {
+  color: #ffff00;
+  border-bottom: 1px dashed #00aaaa;
+  padding-bottom: 6px;
+}
+body.theme-pc98 .modal-card input,
+body.theme-pc98 .modal-card select,
+body.theme-pc98 .modal-card textarea {
+  background: #000022;
+  border: 1px solid #00ffff;
+  color: #ffffff;
+}
+body.theme-pc98 .export-card {
+  background: #001122;
+  border: 1px solid #00ffff;
+}
+body.theme-pc98 .toast {
+  background: #000088;
+  border: 2px solid #ffff00;
+  color: #ffff00;
+}
+body.theme-pc98 .bottom-tabs {
+  background: #000088;
+  border-top: 2px solid #00ffff;
+}
+body.theme-pc98 .btab-btn { color: #aaddff; }
+body.theme-pc98 .btab-btn.active {
+  background: #00ffff;
+  color: #000000;
+  font-weight: 800;
+}
+
+
 

@@ -1959,11 +1959,32 @@
         e.preventDefault();
         return openEditModal(state.selectedId);
       }
+      if (e.key === 'v' || e.key === 'V') {
+        e.preventDefault();
+        return toggleTheme();
+      }
       if (e.key === 'd' || e.key === 'Backspace') {
         e.preventDefault();
         return deleteTask(state.selectedId);
       }
     });
+    const themeBtn = $('btn-theme');
+    if (themeBtn) themeBtn.addEventListener('click', toggleTheme);
+  }
+
+  const LS_THEME_KEY = 'task98_theme';
+  function applyTheme(theme) {
+    const mode = theme === 'modern' ? 'modern' : 'pc98';
+    document.body.classList.toggle('theme-pc98', mode === 'pc98');
+    const btn = $('btn-theme');
+    if (btn) btn.textContent = mode === 'pc98' ? 'PC98' : 'STD';
+    try { localStorage.setItem(LS_THEME_KEY, mode); } catch {}
+  }
+
+  function toggleTheme() {
+    const next = document.body.classList.contains('theme-pc98') ? 'modern' : 'pc98';
+    applyTheme(next);
+    showToast(next === 'pc98' ? 'テーマ: PC-98 モード' : 'テーマ: モダン表示');
   }
 
   // ---------- Init ----------
@@ -1972,6 +1993,7 @@
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
+    applyTheme(localStorage.getItem(LS_THEME_KEY) || 'pc98');
     state.proxyUrl = (localStorage.getItem(LS_PROXY_KEY) || DEFAULT_PROXY_URL).trim();
     state.token = (localStorage.getItem(LS_TOKEN_KEY) || '').trim();
     state.aiSuggestEnabled = localStorage.getItem(LS_AI_SUGGEST_KEY) === '1';
