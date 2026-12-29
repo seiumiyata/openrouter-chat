@@ -153,22 +153,19 @@
   <!-- Lark Setup Guide Modal -->
   <div id="lark-modal" class="overlay hidden" role="dialog" aria-modal="true">
     <div class="modal-card wide">
-      <h2>Lark カレンダー双方向連携ガイド</h2>
+      <h2>Lark 個人カレンダー連携 (OAuth)</h2>
       <div id="lark-status-detail" class="status-box"></div>
       <ol class="guide-steps">
-        <li>Lark Developer Console で <strong>Custom App（自社アプリ）</strong> を作成し、権限 <code>calendar:calendar</code> を付与して公開します。</li>
-        <li>対象カレンダーの <strong>Calendar ID</strong>（カレンダー設定で確認）を取得し、作成したアプリにカレンダー閲覧/編集権限を共有します。</li>
-        <li>Cloudflare Worker（<code>worker/</code>）に以下の Secrets を登録します：</li>
+        <li>Lark Developer Console の <strong>Security Settings（セキュリティ設定）</strong> → <strong>Redirect URLs</strong> に、下の URL を1行追加して保存します：</li>
       </ol>
-      <pre class="code-block">cd worker
-npx wrangler secret put LARK_APP_ID
-npx wrangler secret put LARK_APP_SECRET
-npx wrangler secret put LARK_CALENDAR_ID
-# 中国版(Feishu)を使う場合のみ:
-npx wrangler secret put LARK_BASE_URL   # https://open.feishu.cn</pre>
-      <p class="muted small">Secrets は Cloudflare 側に安全に保存され、ブラウザや GitHub には一切露出しません。登録後、画面右上の <strong>⇄</strong> ボタン（または <code>s</code> キー）で双方向同期できます。</p>
+      <pre class="code-block">https://openrouter-chat-proxy.00reiwa.workers.dev/api/lark/oauth/callback</pre>
+      <ol class="guide-steps" start="2">
+        <li>下の <strong>「Larkでログイン」</strong> を押して承認すれば、<strong>あなた本人の Lark カレンダー</strong> が自動で双方向同期されます（以降は自動更新）。</li>
+      </ol>
       <div class="modal-actions">
-        <button type="button" id="lark-modal-sync" class="btn primary">今すぐ同期テスト</button>
+        <button type="button" id="lark-oauth-login" class="btn primary">Larkでログイン</button>
+        <button type="button" id="lark-oauth-disconnect" class="btn danger hidden">連携解除</button>
+        <button type="button" id="lark-modal-sync" class="btn">今すぐ同期</button>
         <button type="button" id="lark-modal-close" class="btn ghost">閉じる (Esc)</button>
       </div>
     </div>

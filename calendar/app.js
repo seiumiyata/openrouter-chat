@@ -71,9 +71,12 @@
 
   function updateLarkBadge() {
     const el = $('lark-badge');
-    if (state.larkStatus.configured) {
+    if (state.larkStatus.userConnected) {
       el.className = 'sync-badge lark-on';
-      el.textContent = 'Lark接続可';
+      el.textContent = 'Lark個人連携中';
+    } else if (state.larkStatus.configured) {
+      el.className = 'sync-badge lark-off';
+      el.textContent = 'Lark未ログイン';
     } else {
       el.className = 'sync-badge lark-off';
       el.textContent = 'Lark未設定';
@@ -402,10 +405,47 @@
 
   function openLarkModal() {
     const s = state.larkStatus;
-    $('lark-status-detail').innerHTML = s.configured
-      ? `<strong style="color:#7ee787">● 接続準備OK</strong><br/>Endpoint: <code>${escapeHtml(s.baseUrl)}</code>`
-      : `<strong style="color:#d29922">● 未設定</strong><br/>App ID: ${s.hasAppId ? '済' : '未'} / Secret: ${s.hasAppSecret ? '済' : '未'} / Calendar ID: ${s.hasCalendarId ? '済' : '未'}`;
+    if (s.userConnected) {
+      $('lark-status-detail').innerHTML = `<strong style="color:#7ee787">● 個人カレンダー連携済み</strong><br/>カレンダー: <code>${escapeHtml(s.calendarSummary || '個人カレンダー')}</code>`;
+      $('lark-oauth-login').textContent = '再認証';
+      $('lark-oauth-disconnect').classList.remove('hidden');
+    } else if (s.configured) {
+      $('lark-status-detail').innerHTML = `<strong style="color:#d29922">● アプリ設定済（未ログイン）</strong><br/>下の「Larkでログイン」を押して、ご本人のカレンダーを連携してください。`;
+      $('lark-oauth-login').textContent = 'Larkでログイン';
+      $('lark-oauth-disconnect').classList.add('hidden');
+    } else {
+      $('lark-status-detail').innerHTML = `<strong style="color:#ff8b85">● Worker Secrets 未設定</strong>`;
+      $('lark-oauth-login').textContent = 'Larkでログイン';
+      $('lark-oauth-disconnect').classList.add('hidden');
+    }
     $('lark-modal').classList.remove('hidden');
+  }
+
+  async function startLarkOAuth() {
+    if (state.offlineMode || !state.token) {
+      showToast('先にパスコードでログインしてください');
+      return;
+    }
+    try {
+      const data = await apiFetch('/api/lark/oauth/url', { method: 'GET' });
+      if (data.url) {
+        window.location.href = data.url;
+      }
+    } catch (err) {
+      showToast(`OAuth開始エラー: ${err.message}`);
+    }
+  }
+
+  async function disconnectLarkOAuth() {
+    try {
+      await apiFetch('/api/lark/oauth/disconnect', { method: 'POST' });
+      state.larkStatus = Object.assign({}, state.larkStatus, { userConnected: false, calendarSummary: null });
+      updateLarkBadge();
+      openLarkModal();
+      showToast('Lark個人連携を解除しました');
+    } catch (err) {
+      showToast(`解除エラー: ${err.message}`);
+    }
   }
 
   async function saveEventFromForm(e) {
@@ -516,6 +556,8 @@
     $('btn-lark-setup').addEventListener('click', openLarkModal);
     $('lark-modal-close').addEventListener('click', () => $('lark-modal').classList.add('hidden'));
     $('lark-modal-sync').addEventListener('click', syncLarkNow);
+    $('lark-oauth-login').addEventListener('click', startLarkOAuth);
+    $('lark-oauth-disconnect').addEventListener('click', disconnectLarkOAuth);
     $('toggle-tasks').addEventListener('change', (e) => { state.showTasks = e.target.checked; render(); });
     $('month-grid').addEventListener('click', handleListClick);
     $('week-grid').addEventListener('click', handleListClick);
@@ -571,8 +613,21 @@
     loadCache();
     bindEvents();
     render();
+
+    const params = new URLSearchParams(window.location.search);
+    const larkResult = params.get('lark');
+    if (larkResult) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
     if (state.token) {
       await syncAll(false);
+      if (larkResult === 'connected') {
+        showToast('Lark個人カレンダーの連携が完了しました！');
+        await syncLarkNow();
+      } else if (larkResult === 'error') {
+        showToast(`Lark連携エラー: ${params.get('reason') || 'unknown'}`);
+      }
     } else {
       openLoginOverlay();
     }

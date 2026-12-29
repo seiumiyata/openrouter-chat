@@ -172,6 +172,11 @@ export default {
       );
     }
 
+    // Public OAuth callback from Lark (protected by single-use CSRF state in AUTH_KV)
+    if (url.pathname === "/api/lark/oauth/callback" && request.method === "GET") {
+      return await handleLarkOAuthCallback(url, env);
+    }
+
     const expected = (env.APP_ACCESS_TOKEN || "").trim();
     if (expected) {
       const now = Date.now();
@@ -260,9 +265,14 @@ export default {
     }
 
     // --- Lark Calendar Integration API ---
-    if (url.pathname === "/api/lark/status" || url.pathname === "/api/lark/sync") {
+    if (
+      url.pathname === "/api/lark/status" ||
+      url.pathname === "/api/lark/sync" ||
+      url.pathname === "/api/lark/oauth/url" ||
+      url.pathname === "/api/lark/oauth/disconnect"
+    ) {
       try {
-        return await handleLarkApi(request, env, url.pathname, cors);
+        return await handleLarkApi(request, env, url, cors);
       } catch (err) {
         return jsonResponse(
           { error: String((err && err.message) || err || "Lark API error") },
@@ -761,6 +771,11 @@ function fromLarkTime(obj) {
   return { value: null, allDay: false };
 }
 
+const LARK_OAUTH_KV_KEY = "lark_oauth_tokens";
+const LARK_OAUTH_STATE_PREFIX = "lark_oauth_state:";
+const LARK_RETURN_URL = "https://seiumiyata.github.io/openrouter-chat/calendar/";
+const LARK_CALLBACK_URL = "https://openrouter-chat-proxy.00reiwa.workers.dev/api/lark/oauth/callback";
+
 async function getLarkTenantToken(env) {
   const base = getLarkBaseUrl(env);
   const resp = await fetch(`${base}/open-apis/auth/v3/tenant_access_token/internal`, {
@@ -778,11 +793,174 @@ async function getLarkTenantToken(env) {
   return data.tenant_access_token;
 }
 
+async function getLarkAppAccessToken(env) {
+  const base = getLarkBaseUrl(env);
+  const resp = await fetch(`${base}/open-apis/auth/v3/app_access_token/internal`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      app_id: String(env.LARK_APP_ID || "").trim(),
+      app_secret: String(env.LARK_APP_SECRET || "").trim(),
+    }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data.code !== 0 || !data.app_access_token) {
+    throw new Error(`Lark app token failed: ${data.msg || resp.status}`);
+  }
+  return data.app_access_token;
+}
+
+async function readStoredLarkOAuth(env) {
+  if (!env.AUTH_KV) return null;
+  const raw = await env.AUTH_KV.get(LARK_OAUTH_KV_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function refreshLarkUserToken(env, stored) {
+  if (!stored || !stored.refresh_token) return null;
+  const base = getLarkBaseUrl(env);
+  const appToken = await getLarkAppAccessToken(env);
+  const resp = await fetch(`${base}/open-apis/authen/v1/oidc/refresh_access_token`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${appToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      grant_type: "refresh_token",
+      refresh_token: stored.refresh_token,
+    }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  const d = data && data.data;
+  if (!resp.ok || data.code !== 0 || !d || !d.access_token) {
+    throw new Error(`Lark token refresh failed: ${data.msg || resp.status}`);
+  }
+  const now = Date.now();
+  const updated = Object.assign({}, stored, {
+    access_token: d.access_token,
+    refresh_token: d.refresh_token || stored.refresh_token,
+    expires_at: now + Number(d.expires_in || 7200) * 1000,
+    refresh_expires_at: now + Number(d.refresh_expires_in || 2592000) * 1000,
+  });
+  await env.AUTH_KV.put(LARK_OAUTH_KV_KEY, JSON.stringify(updated));
+  return updated;
+}
+
+async function getLarkAuthTokenAndCalendar(env) {
+  const stored = await readStoredLarkOAuth(env);
+  if (stored && stored.access_token && stored.calendar_id) {
+    const now = Date.now();
+    if (stored.expires_at && now > stored.expires_at - 120000) {
+      const refreshed = await refreshLarkUserToken(env, stored);
+      if (refreshed) {
+        return {
+          token: refreshed.access_token,
+          calendarId: refreshed.calendar_id,
+          mode: "user",
+          summary: refreshed.calendar_summary || "個人カレンダー",
+        };
+      }
+    }
+    return {
+      token: stored.access_token,
+      calendarId: stored.calendar_id,
+      mode: "user",
+      summary: stored.calendar_summary || "個人カレンダー",
+    };
+  }
+  // Fallback to Bot calendar
+  const token = await getLarkTenantToken(env);
+  return {
+    token,
+    calendarId: String(env.LARK_CALENDAR_ID || "").trim(),
+    mode: "bot",
+    summary: "Botカレンダー",
+  };
+}
+
+async function handleLarkOAuthCallback(url, env) {
+  const code = (url.searchParams.get("code") || "").trim();
+  const state = (url.searchParams.get("state") || "").trim();
+  if (!code || !state || !env.AUTH_KV) {
+    return Response.redirect(`${LARK_RETURN_URL}?lark=error&reason=missing_params`, 302);
+  }
+  const savedState = await env.AUTH_KV.get(`${LARK_OAUTH_STATE_PREFIX}${state}`);
+  if (!savedState) {
+    return Response.redirect(`${LARK_RETURN_URL}?lark=error&reason=invalid_state`, 302);
+  }
+  await env.AUTH_KV.delete(`${LARK_OAUTH_STATE_PREFIX}${state}`);
+
+  try {
+    const base = getLarkBaseUrl(env);
+    const appToken = await getLarkAppAccessToken(env);
+    const tokResp = await fetch(`${base}/open-apis/authen/v1/oidc/access_token`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${appToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        grant_type: "authorization_code",
+        code,
+      }),
+    });
+    const tokData = await tokResp.json().catch(() => ({}));
+    const d = tokData && tokData.data;
+    if (!tokResp.ok || tokData.code !== 0 || !d || !d.access_token) {
+      return Response.redirect(
+        `${LARK_RETURN_URL}?lark=error&reason=${encodeURIComponent(tokData.msg || "token_exchange")}`,
+        302
+      );
+    }
+
+    // Fetch the user's primary calendar ID
+    let calendarId = String(env.LARK_CALENDAR_ID || "").trim();
+    let calendarSummary = "個人カレンダー";
+    const pResp = await fetch(`${base}/open-apis/calendar/v4/calendars/primary`, {
+      headers: { Authorization: `Bearer ${d.access_token}` },
+    });
+    const pData = await pResp.json().catch(() => ({}));
+    if (pResp.ok && pData.code === 0 && pData.data) {
+      const info = pData.data.calendar || pData.data;
+      if (info.calendar_id) calendarId = String(info.calendar_id);
+      if (info.summary) calendarSummary = String(info.summary);
+    }
+
+    const now = Date.now();
+    await env.AUTH_KV.put(
+      LARK_OAUTH_KV_KEY,
+      JSON.stringify({
+        access_token: d.access_token,
+        refresh_token: d.refresh_token || "",
+        expires_at: now + Number(d.expires_in || 7200) * 1000,
+        refresh_expires_at: now + Number(d.refresh_expires_in || 2592000) * 1000,
+        calendar_id: calendarId,
+        calendar_summary: calendarSummary,
+        connected_at: new Date().toISOString(),
+      })
+    );
+    return Response.redirect(`${LARK_RETURN_URL}?lark=connected`, 302);
+  } catch (err) {
+    return Response.redirect(
+      `${LARK_RETURN_URL}?lark=error&reason=${encodeURIComponent(String((err && err.message) || err))}`,
+      302
+    );
+  }
+}
+
 async function pushEventToLark(env, ev) {
   if (!isLarkConfigured(env)) return null;
-  const token = await getLarkTenantToken(env);
+  const auth = await getLarkAuthTokenAndCalendar(env);
+  if (!auth.calendarId) return null;
+  const token = auth.token;
   const base = getLarkBaseUrl(env);
-  const calId = encodeURIComponent(String(env.LARK_CALENDAR_ID).trim());
+  const calId = encodeURIComponent(auth.calendarId);
   const startTime = toLarkTime(ev.start_at, ev.all_day);
   if (!startTime) return null;
   let endTime = toLarkTime(ev.end_at || ev.start_at, ev.all_day);
@@ -839,14 +1017,15 @@ async function pushEventToLark(env, ev) {
 
 async function deleteEventFromLark(env, larkEventId) {
   if (!isLarkConfigured(env) || !larkEventId) return;
-  const token = await getLarkTenantToken(env);
+  const auth = await getLarkAuthTokenAndCalendar(env);
+  if (!auth.calendarId) return;
   const base = getLarkBaseUrl(env);
-  const calId = encodeURIComponent(String(env.LARK_CALENDAR_ID).trim());
+  const calId = encodeURIComponent(auth.calendarId);
   await fetch(
     `${base}/open-apis/calendar/v4/calendars/${calId}/events/${encodeURIComponent(larkEventId)}`,
     {
       method: "DELETE",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${auth.token}` },
     }
   );
 }
@@ -1027,11 +1206,18 @@ async function handleCalendarApi(request, env, db, url, cors) {
   return jsonResponse({ error: "Not found" }, 404, cors);
 }
 
-async function handleLarkApi(request, env, pathname, cors) {
+async function handleLarkApi(request, env, url, cors) {
+  const pathname = url.pathname;
+
   if (pathname === "/api/lark/status" && request.method === "GET") {
+    const stored = await readStoredLarkOAuth(env);
+    const userConnected = Boolean(stored && stored.access_token && stored.calendar_id);
     return jsonResponse(
       {
         configured: isLarkConfigured(env),
+        userConnected,
+        calendarSummary: userConnected ? stored.calendar_summary || "個人カレンダー" : null,
+        redirectUri: LARK_CALLBACK_URL,
         hasAppId: Boolean(String(env.LARK_APP_ID || "").trim()),
         hasAppSecret: Boolean(String(env.LARK_APP_SECRET || "").trim()),
         hasCalendarId: Boolean(String(env.LARK_CALENDAR_ID || "").trim()),
@@ -1040,6 +1226,37 @@ async function handleLarkApi(request, env, pathname, cors) {
       200,
       cors
     );
+  }
+
+  if (pathname === "/api/lark/oauth/url" && request.method === "GET") {
+    const appId = String(env.LARK_APP_ID || "").trim();
+    if (!appId || !String(env.LARK_APP_SECRET || "").trim()) {
+      return jsonResponse({ error: "LARK_APP_ID / LARK_APP_SECRET が未設定です" }, 400, cors);
+    }
+    if (!env.AUTH_KV) {
+      return jsonResponse({ error: "AUTH_KV is not configured" }, 500, cors);
+    }
+    const state = crypto.randomUUID().replace(/-/g, "");
+    await env.AUTH_KV.put(`${LARK_OAUTH_STATE_PREFIX}${state}`, "1", { expirationTtl: 600 });
+    const base = getLarkBaseUrl(env);
+    const params = new URLSearchParams({
+      app_id: appId,
+      redirect_uri: LARK_CALLBACK_URL,
+      scope: "calendar:calendar offline_access",
+      state,
+    });
+    return jsonResponse(
+      { url: `${base}/open-apis/authen/v1/authorize?${params.toString()}`, redirectUri: LARK_CALLBACK_URL },
+      200,
+      cors
+    );
+  }
+
+  if (pathname === "/api/lark/oauth/disconnect" && request.method === "POST") {
+    if (env.AUTH_KV) {
+      await env.AUTH_KV.delete(LARK_OAUTH_KV_KEY);
+    }
+    return jsonResponse({ ok: true }, 200, cors);
   }
 
   if (pathname === "/api/lark/sync" && request.method === "POST") {
@@ -1057,9 +1274,10 @@ async function handleLarkApi(request, env, pathname, cors) {
       return jsonResponse({ error: "TASKS_DB D1 binding is not configured" }, 500, cors);
     }
 
-    const token = await getLarkTenantToken(env);
+    const auth = await getLarkAuthTokenAndCalendar(env);
+    const token = auth.token;
     const base = getLarkBaseUrl(env);
-    const calIdRaw = String(env.LARK_CALENDAR_ID).trim();
+    const calIdRaw = auth.calendarId;
     const calId = encodeURIComponent(calIdRaw);
     const nowSec = Math.floor(Date.now() / 1000);
     const startSec = nowSec - 30 * 86400; // past 30 days
@@ -1144,7 +1362,7 @@ async function handleLarkApi(request, env, pathname, cors) {
 
     const all = await env.TASKS_DB.prepare("SELECT * FROM calendar_events ORDER BY start_at ASC").all();
     return jsonResponse(
-      { ok: true, pulled, pushed, events: (all.results || []).map(rowToEvent) },
+      { ok: true, mode: auth.mode, calendarSummary: auth.summary, pulled, pushed, events: (all.results || []).map(rowToEvent) },
       200,
       cors
     );
