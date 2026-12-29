@@ -6,6 +6,7 @@
   const LS_TOKEN_KEY = 'openrouter_proxy_token';
   const LS_EVENTS_KEY = 'cal98_events_cache_v1';
   const LS_TASKS_KEY = 'task98_tasks_cache_v1';
+  const LS_THEME_KEY = 'cal98_theme';
   const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 
   const state = {
@@ -13,6 +14,7 @@
     token: '',
     offlineMode: false,
     view: 'month', // 'month' | 'week' | 'agenda'
+    theme: 'pc98', // 'pc98' | 'modern'
     anchor: new Date(),
     events: [],
     tasks: [],
@@ -543,6 +545,19 @@
     }
   }
 
+  function applyTheme(theme) {
+    state.theme = theme === 'modern' ? 'modern' : 'pc98';
+    document.body.classList.toggle('theme-pc98', state.theme === 'pc98');
+    const btn = $('btn-theme');
+    if (btn) btn.textContent = state.theme === 'pc98' ? 'PC98' : 'STD';
+    try { localStorage.setItem(LS_THEME_KEY, state.theme); } catch {}
+  }
+
+  function toggleTheme() {
+    applyTheme(state.theme === 'pc98' ? 'modern' : 'pc98');
+    showToast(state.theme === 'pc98' ? 'テーマ: PC-98 モード' : 'テーマ: モダン表示');
+  }
+
   function bindEvents() {
     document.querySelectorAll('.tab-btn, .btab-btn').forEach((btn) => {
       btn.addEventListener('click', () => setView(btn.dataset.view));
@@ -551,6 +566,7 @@
     $('btn-next').addEventListener('click', () => shiftPeriod(1));
     $('btn-today').addEventListener('click', () => { state.anchor = new Date(); render(); });
     $('btn-new').addEventListener('click', () => openEventModal(null, todayStr()));
+    $('btn-theme').addEventListener('click', toggleTheme);
     $('btn-sync').addEventListener('click', () => syncAll(true));
     $('btn-lark-sync').addEventListener('click', syncLarkNow);
     $('btn-lark-setup').addEventListener('click', openLarkModal);
@@ -598,6 +614,7 @@
       else if (e.key === 'm') setView('month');
       else if (e.key === 'w') setView('week');
       else if (e.key === 'a') setView('agenda');
+      else if (e.key === 'd') toggleTheme();
       else if (e.key === 's') syncLarkNow();
       else if (e.key === 'ArrowLeft') shiftPeriod(-1);
       else if (e.key === 'ArrowRight') shiftPeriod(1);
@@ -608,6 +625,8 @@
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
+    const savedTheme = localStorage.getItem(LS_THEME_KEY) || 'pc98';
+    applyTheme(savedTheme);
     state.proxyUrl = (localStorage.getItem(LS_PROXY_KEY) || DEFAULT_PROXY_URL).trim();
     state.token = (localStorage.getItem(LS_TOKEN_KEY) || '').trim();
     loadCache();

@@ -410,3 +410,253 @@ html, body {
   .toast { bottom: calc(66px + var(--safe-bottom)); }
   #lark-badge { display: none; }
 }
+
+/* =================================================================
+   PC-98 Classic 16-color CRT Theme (default, toggled via #btn-theme)
+   ================================================================= */
+body.theme-pc98 {
+  --bg: #000000;
+  --surface: #000000;
+  --surface-2: #000033;
+  --border: #00aaaa;
+  --text: #e6e6e6;
+  --muted: #66cccc;
+  --accent: #00ffff;
+  --accent-dim: #003333;
+  --green: #00ff00;
+  --red: #ff3333;
+  --purple: #ff55ff;
+  --yellow: #ffff00;
+  font-family: "BIZ UDGothic", "MS Gothic", "Noto Sans Mono CJK JP", ui-monospace, SFMono-Regular, Menlo, monospace;
+  background-color: #000000;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0) 0px,
+    rgba(255, 255, 255, 0) 2px,
+    rgba(0, 255, 255, 0.03) 3px
+  );
+}
+
+body.theme-pc98 * {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  font-family: inherit;
+}
+
+body.theme-pc98 .topbar {
+  background: #000088;
+  backdrop-filter: none;
+  border-bottom: 2px solid #00ffff;
+}
+
+body.theme-pc98 .brand {
+  color: #ffff00;
+  letter-spacing: 0.08em;
+}
+body.theme-pc98 .brand::before {
+  content: "[";
+  color: #00ffff;
+}
+body.theme-pc98 .brand::after {
+  content: "]";
+  color: #00ffff;
+}
+
+body.theme-pc98 .sync-badge {
+  background: #000000;
+  border: 1px solid #00aaaa;
+  color: #00ffff;
+  padding: 1px 6px;
+}
+body.theme-pc98 .sync-badge.ok {
+  border-color: #00ff00;
+  color: #00ff00;
+}
+body.theme-pc98 .sync-badge.lark-on {
+  border-color: #ff55ff;
+  color: #ff55ff;
+  background: #220022;
+}
+body.theme-pc98 .sync-badge.lark-off,
+body.theme-pc98 .sync-badge.offline {
+  border-color: #aaaaaa;
+  color: #aaaaaa;
+}
+
+body.theme-pc98 .tab-btn {
+  background: #000000;
+  border: 1px solid #00aaaa;
+  color: #00ffff;
+  padding: 4px 10px;
+}
+body.theme-pc98 .tab-btn.active {
+  background: #00ffff;
+  border-color: #00ffff;
+  color: #000000;
+  font-weight: 800;
+}
+
+body.theme-pc98 .icon-btn,
+body.theme-pc98 .btn {
+  background: #000044;
+  border: 1px solid #00ffff;
+  color: #ffffff;
+}
+body.theme-pc98 .icon-btn:hover,
+body.theme-pc98 .btn:hover {
+  background: #00ffff;
+  color: #000000;
+}
+body.theme-pc98 .btn.primary {
+  background: #ffff00;
+  border-color: #ffff00;
+  color: #000000;
+  font-weight: 800;
+}
+body.theme-pc98 .btn.danger {
+  background: #550000;
+  border-color: #ff3333;
+  color: #ff8888;
+}
+body.theme-pc98 .btn.ghost {
+  background: #000000;
+  border-color: #00aaaa;
+  color: #00ffff;
+}
+
+body.theme-pc98 .period-label {
+  color: #ffff00;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+body.theme-pc98 .weekday-header {
+  background: #000066;
+  border: 1px solid #00ffff;
+  border-bottom: none;
+  color: #ffffff;
+  font-size: 12px;
+  padding: 5px 0;
+}
+body.theme-pc98 .weekday-header .sun { color: #ff4444; }
+body.theme-pc98 .weekday-header .sat { color: #00ffff; }
+
+body.theme-pc98 .month-grid {
+  background: #00aaaa;
+  border: 1px solid #00ffff;
+}
+body.theme-pc98 .day-cell {
+  background: #000000;
+}
+body.theme-pc98 .day-cell:hover {
+  background: #001f33;
+}
+body.theme-pc98 .day-cell.other-month {
+  background: #080808;
+  opacity: 0.45;
+}
+body.theme-pc98 .day-cell.today {
+  background: #222200;
+  outline: 2px solid #ffff00;
+  outline-offset: -2px;
+}
+body.theme-pc98 .day-cell.today .day-num {
+  background: #ffff00;
+  color: #000000;
+}
+body.theme-pc98 .day-cell:nth-child(7n+1) .day-num { color: #ff5555; }
+body.theme-pc98 .day-cell:nth-child(7n) .day-num { color: #00ffff; }
+body.theme-pc98 .day-cell.today .day-num { color: #000000; }
+
+body.theme-pc98 .event-chip {
+  background: #002244 !important;
+  border: 1px solid #00ffff;
+  border-left: 3px solid #00ffff;
+  color: #ffffff;
+  font-size: 11px;
+}
+body.theme-pc98 .event-chip.lark-chip {
+  background: #220022 !important;
+  border-color: #ff55ff;
+  border-left-color: #ff55ff;
+  color: #ffbbff;
+}
+body.theme-pc98 .event-chip.task-chip {
+  background: #002200 !important;
+  border-color: #00ff00;
+  border-left-color: #00ff00;
+  color: #66ff66;
+}
+
+body.theme-pc98 .week-col,
+body.theme-pc98 .agenda-day,
+body.theme-pc98 .status-box {
+  background: #000000;
+  border: 1px solid #00ffff;
+}
+body.theme-pc98 .week-col.today {
+  border: 2px solid #ffff00;
+}
+body.theme-pc98 .week-col-head,
+body.theme-pc98 .agenda-day-head {
+  background: #000066;
+  color: #ffff00;
+  border-bottom: 1px solid #00aaaa;
+}
+body.theme-pc98 .week-card {
+  background: #001122;
+  border: 1px solid #00aaaa;
+  border-left: 3px solid #00ffff;
+}
+body.theme-pc98 .agenda-row:hover {
+  background: #001f33;
+}
+body.theme-pc98 .src-pill.lark {
+  border-color: #ff55ff;
+  color: #ff55ff;
+}
+body.theme-pc98 .src-pill.task {
+  border-color: #00ff00;
+  color: #00ff00;
+}
+
+body.theme-pc98 .modal-card {
+  background: #000000;
+  border: 2px solid #00ffff;
+  outline: 2px solid #000088;
+}
+body.theme-pc98 .modal-card h2,
+body.theme-pc98 .login-title {
+  color: #ffff00;
+  border-bottom: 1px dashed #00aaaa;
+  padding-bottom: 6px;
+}
+body.theme-pc98 .field input,
+body.theme-pc98 .field textarea {
+  background: #000022;
+  border: 1px solid #00ffff;
+  color: #ffffff;
+}
+body.theme-pc98 .code-block {
+  background: #000022;
+  border: 1px solid #00ff00;
+  color: #00ff00;
+}
+body.theme-pc98 .toast {
+  background: #000088;
+  border: 2px solid #ffff00;
+  color: #ffff00;
+}
+body.theme-pc98 .bottom-tabs {
+  background: #000088;
+  border-top: 2px solid #00ffff;
+}
+body.theme-pc98 .btab-btn {
+  color: #aaddff;
+}
+body.theme-pc98 .btab-btn.active {
+  background: #00ffff;
+  color: #000000;
+  font-weight: 800;
+}
+
