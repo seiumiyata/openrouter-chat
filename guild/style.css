@@ -986,4 +986,76 @@ body.theme-pc98 .btn.primary.strong { background: #ffff00; color: #000; border-c
   .mgr-grid { grid-template-columns: 1fr; }
 }
 
+/* Chief of Staff / Advisor (セシリア) */
+.advisor-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(88, 166, 255, 0.35);
+  background: linear-gradient(90deg, rgba(24, 38, 62, 0.85), rgba(16, 20, 29, 0.88));
+}
+.advisor-banner.warn {
+  border-color: rgba(210, 153, 34, 0.65);
+  background: linear-gradient(90deg, rgba(58, 44, 18, 0.82), rgba(18, 20, 26, 0.90));
+}
+.advisor-banner.danger {
+  border-color: rgba(248, 81, 73, 0.72);
+  background: linear-gradient(90deg, rgba(66, 22, 22, 0.85), rgba(18, 20, 26, 0.90));
+}
+.advisor-banner img {
+  width: 52px;
+  height: 64px;
+  object-fit: cover;
+  object-position: top;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  flex-shrink: 0;
+}
+.advisor-banner-body { min-width: 0; flex: 1; }
+.advisor-banner-k { font-size: 10px; font-weight: 800; color: var(--gold); letter-spacing: 0.04em; }
+.advisor-banner-t { font-size: 13px; font-weight: 800; margin: 2px 0; }
+.advisor-banner-m { font-size: 11px; color: #c7d1e0; line-height: 1.45; }
+
+.advisor-modal { max-width: 640px; border-color: rgba(88, 166, 255, 0.45); }
+.advisor-layout { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px; align-items: start; }
+.advisor-portrait-wrap { display: flex; flex-direction: column; gap: 6px; }
+.advisor-portrait {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  object-position: top;
+  border-radius: 10px;
+  border: 1px solid rgba(210, 153, 34, 0.45);
+}
+.advisor-nameplate {
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  font-size: 11px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  background: rgba(12, 15, 22, 0.85);
+  border: 1px solid var(--border);
+}
+.advisor-nameplate span { color: var(--gold); font-size: 10px; }
+.advisor-msg { font-size: 13px; line-height: 1.65; color: #dde5f2; margin: 6px 0 10px; }
+.advisor-tips {
+  margin: 0;
+  padding: 10px 12px 10px 26px;
+  background: rgba(12, 15, 22, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: #cbd5e1;
+}
+.advisor-tips li + li { margin-top: 4px; }
+@media (max-width: 640px) {
+  .advisor-layout { grid-template-columns: 1fr; }
+  .advisor-portrait-wrap { max-width: 140px; margin: 0 auto; }
+  .advisor-banner { flex-wrap: wrap; }
+}
+
 

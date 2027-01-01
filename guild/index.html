@@ -119,6 +119,7 @@
       <div class="tb-right">
         <span id="hud-pad" class="sync-badge hidden" title="コントローラー接続中">🎮 PAD</span>
         <span id="hud-save-badge" class="sync-badge online" title="Cloudflare D1 オートセーブ">☁ AUTO</span>
+        <button id="btn-advisor" type="button" class="btn small ghost" title="首席参謀セシリアに相談 (G)">参謀</button>
         <button id="btn-help" type="button" class="btn small ghost" title="操作ガイド (?)">?</button>
         <button id="btn-theme" type="button" class="btn small ghost" title="テーマ切替 (v)">STD</button>
         <button id="btn-next-month" type="button" class="btn primary strong" title="次の月へ (N)">次の月へ ▶</button>
@@ -229,6 +230,31 @@
     </div>
   </div>
 
+  <!-- Advisor / Chief of Staff Briefing Modal (G) -->
+  <div id="modal-advisor" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="advisor-modal-title">
+    <div class="modal-card wide advisor-modal">
+      <div class="advisor-layout">
+        <div class="advisor-portrait-wrap">
+          <img src="./assets/advisor_secretary.webp" alt="セシリア・クロフォード" class="advisor-portrait" />
+          <div class="advisor-nameplate">
+            <strong>セシリア・クロフォード</strong>
+            <span>首席参謀・秘書</span>
+          </div>
+        </div>
+        <div class="advisor-content">
+          <div id="advisor-modal-tag" class="op-eyebrow">ADVISOR BRIEFING</div>
+          <h2 id="advisor-modal-title">参謀ブリーフィング</h2>
+          <p id="advisor-modal-msg" class="advisor-msg"></p>
+          <ul id="advisor-modal-tips" class="advisor-tips"></ul>
+          <div class="modal-actions">
+            <button id="btn-advisor-cta" type="button" class="btn primary">対応画面を開く</button>
+            <button id="btn-advisor-close" type="button" class="btn ghost">閉じる (Esc / G)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Controls Help Modal (?) -->
   <div id="modal-help" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
     <div class="modal-card wide">
@@ -241,7 +267,7 @@
             <li><b>↑↓←→ / hjkl</b>: カーソル移動</li>
             <li><b>Space / A</b>: 案件へ自動配置</li>
             <li><b>M / R / U</b>: 面談 / 休養 / 昇給・登用</li>
-            <li><b>N</b>: 次の月へ進む</li>
+            <li><b>N / G</b>: 次の月へ / 参謀に相談</li>
             <li><b>V / ?</b>: テーマ切替 / ヘルプ</li>
             <li><b>Enter / Esc</b>: 決定 / 戻る</li>
           </ul>

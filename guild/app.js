@@ -667,7 +667,17 @@
           .join('')}</div>`
       : '<div class="muted">まだ決算履歴がありません。「次の月へ ▶」で最初の月次決算が進みます。</div>';
 
+    const brief = E.getAdvisorBrief(s);
     return `
+      <div class="advisor-banner ${brief.tone || 'ok'}">
+        <img src="./assets/advisor_secretary.webp" alt="セシリア・クロフォード" />
+        <div class="advisor-banner-body">
+          <div class="advisor-banner-k">首席参謀セシリア · ${esc(brief.tag)}</div>
+          <div class="advisor-banner-t">${esc(brief.title)}</div>
+          <div class="advisor-banner-m">${esc(brief.message)}</div>
+        </div>
+        <button type="button" class="btn small primary" data-open-advisor="live">相談 (G)</button>
+      </div>
       <div class="panel">
         <h3><span>${esc(s.guild.name)} — ${ms.title}</span><span class="pill ok">${nextTourney}</span></h3>
         <div class="kpi-grid">
@@ -1047,6 +1057,11 @@
       await playTransition('NEW GUILD FOUNDED', name, 'YEAR 1 — MONTH 1 開幕', 780);
       showScene('scene-game');
       renderGame();
+      if (!runtime.state.seenBriefings.includes('intro')) {
+        runtime.state.seenBriefings.push('intro');
+        scheduleAutoSave(true);
+        openAdvisorModal('intro');
+      }
     });
 
     $('login-form').addEventListener('submit', async (e) => {
@@ -1166,6 +1181,58 @@
       showScene('scene-title');
     });
 
+    // --- Advisor / Chief of Staff Briefing Modal (G) ---
+    let advisorCtaTab = null;
+    function openAdvisorModal(trigger) {
+      const s = runtime.state;
+      if (!s) return;
+      const b = E.getAdvisorBrief(s, trigger === 'live' ? undefined : trigger);
+      $('advisor-modal-tag').textContent = `セシリア・クロフォード · ${b.tag}`;
+      $('advisor-modal-title').textContent = b.title;
+      $('advisor-modal-msg').textContent = b.message;
+      $('advisor-modal-tips').innerHTML = (b.tips || []).map((t) => `<li>${esc(t)}</li>`).join('');
+      advisorCtaTab = b.ctaTab || null;
+      const ctaBtn = $('btn-advisor-cta');
+      if (advisorCtaTab) {
+        ctaBtn.textContent = b.ctaLabel || '対応画面を開く';
+        ctaBtn.classList.remove('hidden');
+      } else {
+        ctaBtn.classList.add('hidden');
+      }
+      $('modal-advisor').classList.remove('hidden');
+    }
+
+    function maybeTriggerPhaseBriefing() {
+      const s = runtime.state;
+      if (!s) return;
+      const curPhase = E.getCompanyPhase(s).id;
+      if (curPhase > (s.lastPhase || 1)) {
+        s.lastPhase = curPhase;
+        const key = curPhase === 3 ? 'phase3' : 'phase2';
+        if (!s.seenBriefings.includes(key)) {
+          s.seenBriefings.push(key);
+          scheduleAutoSave(true);
+          openAdvisorModal(key);
+        }
+      }
+    }
+
+    $('btn-advisor').addEventListener('click', () => openAdvisorModal('live'));
+    $('btn-advisor-close').addEventListener('click', () => $('modal-advisor').classList.add('hidden'));
+    $('btn-advisor-cta').addEventListener('click', () => {
+      $('modal-advisor').classList.add('hidden');
+      if (advisorCtaTab) {
+        runtime.tab = advisorCtaTab;
+        renderGame();
+      }
+    });
+    $('main-stage').addEventListener('click', (e) => {
+      const adv = e.target.closest('[data-open-advisor]');
+      if (adv) { openAdvisorModal(adv.dataset.openAdvisor); return; }
+      const hire = e.target.closest('[data-hire]');
+      if (hire) { setTimeout(maybeTriggerPhaseBriefing, 80); }
+    });
+
     // --- Controls Help Modal ---
     $('btn-help').addEventListener('click', () => $('modal-help').classList.toggle('hidden'));
     $('btn-help-close').addEventListener('click', () => $('modal-help').classList.add('hidden'));
@@ -1282,6 +1349,7 @@
     }
 
     function handleActionBack() {
+      if (!$('modal-advisor').classList.contains('hidden')) { $('modal-advisor').classList.add('hidden'); return; }
       if (!$('modal-help').classList.contains('hidden')) { $('modal-help').classList.add('hidden'); return; }
       if (!$('modal-ringi').classList.contains('hidden')) { $('modal-ringi').classList.add('hidden'); return; }
       if (!$('modal-month').classList.contains('hidden')) { $('modal-month').classList.add('hidden'); return; }
@@ -1323,6 +1391,12 @@
       }
 
       if (e.key === '?') { e.preventDefault(); openHelpToggle(); return; }
+      if ((e.key === 'g' || e.key === 'G') && sc === 'game') {
+        e.preventDefault();
+        if ($('modal-advisor').classList.contains('hidden')) openAdvisorModal('live');
+        else $('modal-advisor').classList.add('hidden');
+        return;
+      }
       if (e.key === 'v' || e.key === 'V') { applyTheme(runtime.theme === 'pc98' ? 'modern' : 'pc98'); return; }
       if (e.key === 'Escape') { e.preventDefault(); handleActionBack(); return; }
 

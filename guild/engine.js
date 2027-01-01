@@ -42,9 +42,12 @@
     return D.PHASES[0];
   }
 
+  const ADVISOR_NAME = 'セシリア・クロフォード';
+
   function ensureUsedLists(s) {
     if (!Array.isArray(s.usedNames)) s.usedNames = [];
     if (!Array.isArray(s.usedPortraits)) s.usedPortraits = [];
+    if (!s.usedNames.includes(ADVISOR_NAME)) s.usedNames.push(ADVISOR_NAME);
     for (const m of s.members || []) {
       if (m.name && !s.usedNames.includes(m.name)) s.usedNames.push(m.name);
       if (m.portrait && !s.usedPortraits.includes(m.portrait)) s.usedPortraits.push(m.portrait);
@@ -469,7 +472,9 @@
       tactic: 'DEFENSIVE',
       selectedDivision: 'combat',
       pendingRingi: null,
-      usedNames: [],
+      lastPhase: 1,
+      seenBriefings: [],
+      usedNames: [ADVISOR_NAME],
       usedPortraits: [],
       nextMemberSeq: 10,
       members: [],
@@ -503,6 +508,8 @@
     if (!s.managers) s.managers = { combat: null, explore: null, magic: null, negotiate: null };
     if (!s.execPolicy) s.execPolicy = 'BALANCED';
     if (s.pendingRingi === undefined) s.pendingRingi = null;
+    if (!s.lastPhase) s.lastPhase = getCompanyPhase(s).id;
+    if (!Array.isArray(s.seenBriefings)) s.seenBriefings = [];
     if (!s.finance.passiveIncome) s.finance.passiveIncome = 0;
     if (!s.stats.liesCaught) s.stats.liesCaught = 0;
     if (!s.stats.ringiResolved) s.stats.ringiResolved = 0;
@@ -958,12 +965,157 @@
     return { rank, score, title, isGameOver: false };
   }
 
+  function getAdvisorBrief(s, trigger) {
+    const phase = getCompanyPhase(s);
+    const active = activeMembers(s);
+    const alive = aliveMembers(s);
+    const unassigned = (s.quests || []).filter((q) => !q.assignedIds.length).length;
+    const missingMgrs = DEPT_IDS.filter((d) => !s.managers || !s.managers[d] || !s.members.some((m) => m.id === s.managers[d] && m.status === 'ACTIVE'));
+    const stressed = active.filter((m) => m.hidden.stress >= 70);
+
+    if (trigger === 'intro') {
+      return {
+        tag: '就任ブリーフィング · 基礎ガイド',
+        title: `ご就任おめでとうございます、${s.guild.name} 代表。`,
+        tone: 'ok',
+        message: '首席参謀のセシリアです。私は財務状況・人事・フェイズ移行時の戦略をご案内します。まずは今月の案件にメンバーを配置し、黒字を保ちながら組織を大きくしていきましょう。',
+        tips: [
+          '【基本の流れ】「案件」タブで配置（ダブルクリックで自動最適配置）→ 右上「次の月へ」で月次決算。',
+          '【規模の進化】在籍 7名で「Phase 2: 部門制」、15名で「Phase 3: 役員会」へ進化し、部長への委譲や経営方針が重要になります。',
+          '【リスク管理】過労や高難度失敗は殉職（ロスト）、低倫理は水増し・虚偽報告に繋がります。「人材」で面談・休養を活用してください。',
+        ],
+        ctaLabel: '「案件」タブを開く',
+        ctaTab: 'quests',
+      };
+    }
+
+    if (trigger === 'phase2') {
+      return {
+        tag: 'フェイズ移行 · PHASE 2',
+        title: '組織が「部門制（中堅期）」へ突入しました！',
+        tone: 'ok',
+        message: `在籍 ${alive.length}名に到達しました。もう社長お一人で全案件を抱える段階ではありません。間接管理費（月¥90,000）が発生する代わりに、部門長（部長）へ実務を委譲できます。`,
+        tips: [
+          '【部長任命】「組織・決裁」タブで4部門（武勇・探索・魔導・交渉）の部長を任命してください。統率適性・年齢・忠誠が鍵です。',
+          '【自動委譲】部長がいる部門の未配置案件は、月次決算時に自動で部下へ割り振られます。',
+          '【情報非対称性】倫理や忠誠の低い部長は、損失やコスト超過を過少報告することがあります。「監査施設」強化と面談で見抜いてください。',
+        ],
+        ctaLabel: '「組織・決裁」で部長を任命',
+        ctaTab: 'org',
+      };
+    }
+
+    if (trigger === 'phase3') {
+      return {
+        tag: 'フェイズ移行 · PHASE 3',
+        title: '「役員会・CEO期」— 大手ギルドへの昇格です！',
+        tone: 'ok',
+        message: `在籍 ${alive.length}名。組織は自律的に回る規模になりました。間接管理費は月¥240,000に増えますが、その分、代表は現場作業から離れ、経営方針・幹部人事・稟議決裁に集中すべき局面です。`,
+        tips: [
+          '【経営方針】「均衡 / 拡大成長 / 利益重視 / 品質・統制」の選択が、売上・固定費・疲労・監査力すべてを左右します。',
+          '【稟議決裁】不祥事公表・エース独立・M&A投資などの重い決断が頻繁に上がります。倫理観と財務のバランスを取ってください。',
+          '【目標】5年次決算（12月）で高ランクと称号を目指しましょう。6年目以降の継続経営も可能です。',
+        ],
+        ctaLabel: '「組織・決裁」を開く',
+        ctaTab: 'org',
+      };
+    }
+
+    // Live contextual recommendation
+    if (s.pendingRingi) {
+      return {
+        tag: '至急 · 決裁待ち',
+        title: `稟議「${s.pendingRingi.title}」の決裁が必要です`,
+        tone: 'warn',
+        message: '代表の判断を待つ重要な案件が届いています。先延ばしせず「組織・決裁」タブでご決裁ください。',
+        tips: [
+          s.pendingRingi.body,
+          '選択肢によって現金・評判・社内倫理・離職リスクが大きく変わります。',
+        ],
+        ctaLabel: '今すぐ決裁する',
+        ctaTab: 'org',
+      };
+    }
+    if (s.finance.cash < 300000) {
+      return {
+        tag: '警告 · 資金繰り',
+        title: '現預金が危険水準です！',
+        tone: 'danger',
+        message: `現在の現金は ¥${s.finance.cash.toLocaleString('ja-JP')} です。-¥500,000を下回ると破産となります。`,
+        tips: [
+          '「財務・設備」タブで短期融資を実行するか、即金案件（遅延0ヶ月）へ優先配置してください。',
+          '不況期は固定費の低いフリーランス活用や、経営方針「利益重視（固定費-12%）」も有効です。',
+        ],
+        ctaLabel: '「財務・設備」を開く',
+        ctaTab: 'finance',
+      };
+    }
+    if (phase.id >= 2 && missingMgrs.length > 0) {
+      const names = missingMgrs.map((d) => D.STAT_LABELS[d]).join('・');
+      return {
+        tag: '組織助言 · 部長空席',
+        title: `${names}部門の部長が未任命です`,
+        tone: 'warn',
+        message: 'Phase 2以降は部長を任命すると未配置案件が自動委譲され、業績と成長効率が安定します。',
+        tips: [
+          '統率適性が高いメンバー（経験豊富なベテランや交渉型）を任命するのが定石です。',
+          'ただし倫理観・忠誠が低い人物を部長にすると虚偽報告のリスクがあります。',
+        ],
+        ctaLabel: '「組織・決裁」で任命する',
+        ctaTab: 'org',
+      };
+    }
+    if (s.meta.month === 6 || s.meta.month === 12) {
+      const cup = s.meta.month === 12 ? '王座決定戦' : '夏季杯';
+      return {
+        tag: `大会速報 · ${cup}`,
+        title: `今月末に「${cup}」が開催されます`,
+        tone: 'ok',
+        message: '「編成・大会」タブで自軍の育成方針に合った出場部門（武闘・踏破・魔導・商談）と作戦を選びましょう。',
+        tips: [
+          '忠誠40未満の専属メンバーは出場を辞退します。主力の忠誠・疲労を確認してください。',
+          '強攻策で武闘部門に敗れると殉職（ロスト）リスクがあります。',
+        ],
+        ctaLabel: '「編成・大会」を確認',
+        ctaTab: 'tournament',
+      };
+    }
+    if (unassigned > 0 && phase.id === 1) {
+      return {
+        tag: '参謀ブリーフィング',
+        title: `未配置の案件が ${unassigned}件 あります`,
+        tone: 'ok',
+        message: '創業期は代表の目利きが命です。得意分野に合ったメンバーを案件へ配置してから月を進めてください。',
+        tips: [
+          '「案件」タブでカードをダブルクリックすると、空きの中で最適なメンバーを自動配置できます。',
+          stressed.length > 0 ? `現在 ${stressed.length}名が高疲労です。休養を挟むと殉職リスクを抑えられます。` : '今月の人員コンディションは良好です。',
+        ],
+        ctaLabel: '「案件」タブへ',
+        ctaTab: 'quests',
+      };
+    }
+    return {
+      tag: `Phase ${phase.id} · ${phase.name}`,
+      title: '経営は順調です。次の一手を検討しましょう。',
+      tone: 'ok',
+      message: `在籍 ${alive.length}/28名、監査力 ${Math.round(calcAuditPower(s))}%。${stressed.length > 0 ? `${stressed.length}名が高疲労のため休養をご検討ください。` : '現場の疲労も落ち着いています。'}`,
+      tips: [
+        phase.id === 1 ? '在籍7名で「Phase 2: 部門制」へ進化し、部長への委譲が可能になります。' : phase.id === 2 ? '在籍15名で「Phase 3: 役員会」へ進化。自律経営と大型稟議が本格化します。' : '経営方針と部長陣の倫理・忠誠を監査しながら、5年次決算の最高称号を目指しましょう。',
+        'いつでも右上の「参謀」ボタン、またはキーボードの G キーでこのブリーフィングを開けます。',
+      ],
+      ctaLabel: phase.id >= 2 ? '「組織・決裁」を確認' : '「人材」を確認',
+      ctaTab: phase.id >= 2 ? 'org' : 'members',
+    };
+  }
+
   return {
     DEPT_IDS,
+    ADVISOR_NAME,
     makeRng,
     aliveMembers,
     activeMembers,
     getCompanyPhase,
+    getAdvisorBrief,
     createNewGameState,
     migrateState,
     makeMember,
