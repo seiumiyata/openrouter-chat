@@ -98,6 +98,7 @@
       <div class="tb-left">
         <span class="brand">GUILD-98</span>
         <span id="hud-date" class="hud-pill accent">Y1 M1</span>
+        <span id="hud-phase" class="hud-pill">P1: 創業期</span>
         <span id="hud-econ" class="hud-pill">景気: 平常</span>
         <span id="hud-rank" class="hud-pill gold">ランク 12位</span>
       </div>
@@ -133,6 +134,7 @@
         <button class="nav-btn active" data-tab="overview"><span class="nav-ico">⌂</span>概要</button>
         <button class="nav-btn" data-tab="quests"><span class="nav-ico">✦</span>案件 <span id="nav-quest-badge" class="nav-badge">0</span></button>
         <button class="nav-btn" data-tab="members"><span class="nav-ico">☻</span>人材</button>
+        <button class="nav-btn" data-tab="org"><span class="nav-ico">◈</span>組織・決裁 <span id="nav-ringi-badge" class="nav-badge alert hidden">!</span></button>
         <button class="nav-btn" data-tab="tournament"><span class="nav-ico">♛</span>編成・大会</button>
         <button class="nav-btn" data-tab="finance"><span class="nav-ico">¥</span>財務・設備</button>
         <button class="nav-btn" data-tab="ach"><span class="nav-ico">★</span>実績・ログ</button>
@@ -204,11 +206,25 @@
         <div id="ending-eyebrow" class="op-eyebrow">5-YEAR EVALUATION</div>
         <h2 id="ending-title">エンディング</h2>
         <div id="ending-rank-badge" class="ending-rank">S</div>
+        <div id="ending-leader-title" class="ending-leader-title"></div>
         <div id="ending-summary" class="ending-summary"></div>
         <div class="modal-actions">
           <button id="btn-ending-continue" type="button" class="btn primary strong">6年目以降を継続する</button>
           <button id="btn-ending-title" type="button" class="btn ghost">タイトルへ戻る</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ringi Approval Modal -->
+  <div id="modal-ringi" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide ringi-card">
+      <div id="ringi-modal-tag" class="op-eyebrow">RINGI APPROVAL</div>
+      <h2 id="ringi-modal-title">稟議・決裁</h2>
+      <p id="ringi-modal-body" class="muted"></p>
+      <div id="ringi-modal-options" class="ringi-opts"></div>
+      <div class="modal-actions">
+        <button id="btn-ringi-later" type="button" class="btn ghost">後で決裁する</button>
       </div>
     </div>
   </div>
@@ -221,7 +237,7 @@
         <div class="help-box">
           <h3>⌨ キーボード</h3>
           <ul>
-            <li><b>1〜6 / Tab</b>: タブ切替</li>
+            <li><b>1〜7 / Tab</b>: タブ切替</li>
             <li><b>↑↓←→ / hjkl</b>: カーソル移動</li>
             <li><b>Space / A</b>: 案件へ自動配置</li>
             <li><b>M / R / U</b>: 面談 / 休養 / 昇給・登用</li>
@@ -261,6 +277,7 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="./data.js"></script>
+  <script src="./engine.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

@@ -2,6 +2,7 @@
   'use strict';
 
   const D = window.GUILD_DATA;
+  const E = window.GUILD_ENGINE;
   const DEFAULT_PROXY_URL = 'https://openrouter-chat-proxy.00reiwa.workers.dev';
   const LS_PROXY_KEY = 'openrouter_proxy_url';
   const LS_TOKEN_KEY = 'openrouter_proxy_token';
@@ -214,161 +215,15 @@
     showScene('scene-title');
   }
 
-  // --- Game State Factory ---
-  function makeMember(template, idNum, contractOverride) {
-    const p = template || pick(D.PORTRAITS);
-    const portraitId = template ? template.portrait : p.id;
-    const roleLabel = template ? template.roleLabel : p.role;
-    const contract = contractOverride || (template ? template.contract : (Math.random() < 0.65 ? 'FULL_TIME' : 'FREELANCE'));
-    const stats = template
-      ? { ...template.stats }
-      : {
-          combat: rand(26, 68),
-          explore: rand(26, 68),
-          magic: rand(22, 68),
-          negotiate: rand(24, 68),
-        };
-    if (!template) {
-      if (portraitId.includes('warrior')) stats.combat = rand(56, 82);
-      if (portraitId.includes('scout')) stats.explore = rand(56, 82);
-      if (portraitId.includes('mage')) stats.magic = rand(56, 82);
-      if (portraitId.includes('nego')) stats.negotiate = rand(56, 82);
-      if (portraitId === 'char_ace') {
-        stats.combat = rand(70, 88);
-        stats.magic = rand(65, 84);
-        stats.explore = rand(60, 78);
-        stats.negotiate = rand(54, 72);
-      }
-      if (portraitId === 'char_veteran') {
-        stats.combat = rand(62, 78);
-        stats.negotiate = rand(58, 76);
-      }
-    }
-    const powerAvg = (stats.combat + stats.explore + stats.magic + stats.negotiate) / 4;
-    const hidden = template
-      ? { ...template.hidden }
-      : {
-          loyalty: rand(42, 82),
-          ethics: rand(35, 88),
-          ambition: rand(30, 85),
-          stress: rand(6, 22),
-        };
-    return {
-      id: `m_${idNum}`,
-      name: template ? template.name : pick(D.FIRST_NAMES),
-      portrait: portraitId,
-      roleLabel,
-      contract,
-      salary: template ? template.salary : Math.round((78000 + powerAvg * 1450) / 1000) * 1000,
-      age: template ? template.age : (portraitId === 'char_veteran' ? rand(39, 44) : rand(20, 32)),
-      stats,
-      hidden,
-      revealed: 0, // 0=rough, 1=narrow, 2=exact (increased by Interview / Audit)
-      status: 'ACTIVE', // ACTIVE | INJURED | DEAD | QUIT
-      recoverMonths: 0,
-      row: stats.combat >= stats.magic ? 'FRONT' : 'BACK',
-      inSquad: true,
-    };
-  }
-
-  function genMonthlyQuests(s) {
-    const count = rand(3, 5);
-    const types = ['combat', 'explore', 'magic', 'negotiate'];
-    const quests = [];
-    const tierMax = s.meta.year >= 4 || s.guild.rank <= 3 ? 3 : s.meta.year >= 2 || s.guild.rank <= 7 ? 2 : 1;
-    const econMult = s.economy === 'boom' ? 1.2 : s.economy === 'recession' ? 0.84 : s.economy === 'special' ? 1.3 : 1.0;
-
-    for (let i = 0; i < count; i++) {
-      const type = i < 4 ? types[i] : pick(types);
-      const tList = D.QUEST_TEMPLATES[type];
-      const tier = Math.min(tierMax, rand(0, tierMax));
-      const tpl = tList[tier];
-      const reward = Math.round((tpl.reward * econMult * (0.9 + Math.random() * 0.25)) / 1000) * 1000;
-      const hiddenBonus = Math.random() < 0.35 ? rand(12, 26) : 0;
-      const isFake = Math.random() < (s.meta.year >= 2 ? 0.1 : 0.04);
-      quests.push({
-        id: `q_${s.meta.year}_${s.meta.month}_${i + 1}`,
-        type,
-        title: tpl.title,
-        client: tpl.client,
-        diffShown: tpl.diff,
-        diffTrue: tpl.diff + hiddenBonus,
-        reward,
-        delay: tpl.delay,
-        isSRank: tpl.diff >= 75,
-        isFake,
-        clientGrade: pick(tpl.diff >= 65 ? ['S', 'A', 'B'] : ['A', 'B', 'C', 'D']),
-        assignedIds: [],
-        riskRevealed: false,
-      });
-    }
-    return quests;
-  }
-
-  function genRecruits(s) {
-    const n = s.guild.rank <= 4 ? 4 : 3;
-    const arr = [];
-    for (let i = 0; i < n; i++) {
-      const m = makeMember(null, `${s.nextMemberSeq++}`, Math.random() < 0.58 ? 'FULL_TIME' : 'FREELANCE');
-      arr.push(m);
-    }
-    return arr;
-  }
-
+  // --- Engine Wrappers (delegated to guild/engine.js) ---
   function createNewGameState(guildName) {
-    const s = {
-      meta: {
-        version: '1.0.0',
-        year: 1,
-        month: 1,
-        endingShown: false,
-        endless: false,
-        gameOver: false,
-      },
-      guild: {
-        name: guildName || '蒼月の商剣会',
-        rank: 12,
-        reputation: 50,
-      },
-      finance: {
-        cash: 1500000,
-        debt: 0,
-        interestRate: 0.03,
-        receivables: [], // { dueYear, dueMonth, amount, label }
-        history: [], // { label, profit, cash }
-      },
-      economy: 'normal', // boom | normal | recession | special
-      facilities: { training: 1, audit: 1, lounge: 1 },
-      tactic: 'DEFENSIVE',
-      selectedDivision: 'combat',
-      nextMemberSeq: 10,
-      members: D.STARTER_MEMBERS.map((tpl, i) => makeMember(tpl, i + 1)),
-      recruits: [],
-      quests: [],
-      rivals: D.RIVAL_GUILDS.map((r) => ({ ...r })),
-      achievements: [],
-      stats: {
-        questsCleared: 0,
-        sQuestCleared: 0,
-        fraudCaught: 0,
-        losses: 0,
-        summerWins: 0,
-        crownWins: 0,
-        convertedFT: 0,
-        blackMonths: 0,
-      },
-      logs: [`${guildName || '蒼月の商剣会'} が設立された！ 5年後の王座制覇と黒字経営を目指そう。`],
-    };
-    s.quests = genMonthlyQuests(s);
-    s.recruits = genRecruits(s);
-    return s;
+    return E.createNewGameState(guildName);
   }
 
   function addLog(msg) {
     const s = runtime.state;
     if (!s) return;
-    s.logs.unshift(`[Y${s.meta.year} M${s.meta.month}] ${msg}`);
-    if (s.logs.length > 60) s.logs.length = 60;
+    E.addLog(s, msg);
   }
 
   function econLabel(e) {
@@ -376,27 +231,15 @@
   }
 
   function activeMembers(s) {
-    return s.members.filter((m) => m.status === 'ACTIVE');
+    return E.activeMembers(s);
   }
 
   function monthlyFixedCost(s) {
-    const salaries = s.members
-      .filter((m) => m.contract === 'FULL_TIME' && m.status !== 'DEAD' && m.status !== 'QUIT')
-      .reduce((acc, m) => acc + m.salary, 0);
-    const upkeep = D.FACILITIES.reduce((acc, f) => acc + (s.facilities[f.id] || 1) * f.upkeepPerLv, 0);
-    const interest = Math.round(s.finance.debt * s.finance.interestRate);
-    return { salaries, upkeep, interest, total: salaries + upkeep + interest };
+    return E.monthlyFixedCost(s);
   }
 
   function forecastCashflow(s) {
-    const fc = monthlyFixedCost(s);
-    const dueNow = s.finance.receivables
-      .filter((r) => r.dueYear === s.meta.year && r.dueMonth === s.meta.month)
-      .reduce((a, r) => a + r.amount, 0);
-    const immediateQuest = s.quests
-      .filter((q) => q.assignedIds.length > 0 && q.delay === 0)
-      .reduce((a, q) => a + q.reward * 0.72, 0);
-    return Math.round(dueNow + immediateQuest - fc.total);
+    return E.forecastCashflow(s);
   }
 
   function estRange(val, revealed) {
@@ -408,36 +251,18 @@
   }
 
   function calcAuditPower(s) {
-    const bestNego = activeMembers(s).reduce((mx, m) => Math.max(mx, m.stats.negotiate), 20);
-    return clamp(22 + (s.facilities.audit || 1) * 14 + bestNego * 0.45, 25, 96);
+    return E.calcAuditPower(s);
   }
 
   function checkAchievements(s) {
-    const unlock = (id) => {
-      if (!s.achievements.includes(id)) {
-        s.achievements.push(id);
+    const before = new Set(s.achievements || []);
+    E.checkAchievements(s);
+    for (const id of s.achievements || []) {
+      if (!before.has(id)) {
         const info = D.ACHIEVEMENTS.find((a) => a.id === id);
-        if (info) {
-          addLog(`🏆 実績解除: 「${info.name}」`);
-          showToast(`🏆 実績解除: ${info.name}`);
-        }
+        if (info) showToast(`🏆 実績解除: ${info.name}`);
       }
-    };
-    if (s.stats.blackMonths >= 1) unlock('first_black');
-    if (s.finance.cash >= 5000000) unlock('cash_5m');
-    if (s.meta.year >= 3 && s.finance.debt === 0) unlock('debt_free_y2');
-    if (s.stats.summerWins >= 1) unlock('summer_win');
-    if (s.stats.crownWins >= 1) unlock('crown_win');
-    if (s.guild.rank <= 3) unlock('rank_top3');
-    if (s.stats.fraudCaught >= 3) unlock('audit_3');
-    if (s.stats.sQuestCleared >= 1) unlock('s_quest');
-    if (s.stats.convertedFT >= 1) unlock('convert_ft');
-    if (s.members.filter((m) => m.contract === 'FULL_TIME' && m.status === 'ACTIVE' && m.hidden.loyalty >= 80).length >= 3) unlock('high_loyalty');
-    if (Object.values(s.facilities).some((lv) => lv >= 5)) unlock('fac_max');
-  }
-
-  function updateRank(s, delta) {
-    s.guild.rank = clamp(s.guild.rank + delta, 1, 12);
+    }
   }
 
   // --- Actions ---
@@ -525,8 +350,8 @@
     const s = runtime.state;
     const idx = s.recruits.findIndex((r) => r.id === id);
     if (idx < 0) return;
-    if (s.members.filter((m) => m.status !== 'DEAD' && m.status !== 'QUIT').length >= 10) {
-      return showToast('在籍上限は10名です');
+    if (E.aliveMembers(s).length >= 28) {
+      return showToast('在籍上限は28名です');
     }
     const r = s.recruits[idx];
     const signFee = r.contract === 'FULL_TIME' ? 80000 : 20000;
@@ -580,196 +405,44 @@
     renderGame();
   }
 
-  // --- Monthly Turn Processing ---
+  // --- Monthly Turn Processing (delegated to guild/engine.js) ---
   async function advanceMonth() {
     const s = runtime.state;
     if (!s || s.meta.gameOver) return;
 
-    const lines = [];
-    const pushLine = (text, cls = '') => lines.push({ text, cls });
-
-    // 1. Collect due receivables
-    const dueNow = s.finance.receivables.filter(
-      (r) => r.dueYear === s.meta.year && r.dueMonth === s.meta.month
-    );
-    s.finance.receivables = s.finance.receivables.filter(
-      (r) => !(r.dueYear === s.meta.year && r.dueMonth === s.meta.month)
-    );
-    let revenue = 0;
-    for (const r of dueNow) {
-      revenue += r.amount;
-      pushLine(`売掛金回収: ${r.label} (+${yen(r.amount)})`, 'ok');
-    }
-
-    // 2. Resolve assigned quests
-    const auditPow = calcAuditPower(s);
-    for (const q of s.quests) {
-      if (!q.assignedIds.length) continue;
-      const team = q.assignedIds.map((id) => s.members.find((m) => m.id === id)).filter(Boolean);
-      const primaryKey = q.type;
-      const teamScore =
-        team.reduce((acc, m) => acc + m.stats[primaryKey] * 0.8 + ((m.stats.combat + m.stats.explore + m.stats.magic + m.stats.negotiate) / 4) * 0.25, 0) /
-          team.length +
-        (team.length - 1) * 14;
-      const stressPenalty = team.reduce((a, m) => a + (m.hidden.stress >= 80 ? 12 : 0), 0);
-      const chance = clamp(Math.round(58 + (teamScore - q.diffTrue) * 1.45 - stressPenalty), 15, 96);
-      const ok = rand(1, 100) <= chance;
-
-      // Stress & growth
-      for (const m of team) {
-        const gainBase = s.facilities.training * 0.7 + (m.age < 30 ? 1.5 : m.age < 40 ? 0.8 : 0.2);
-        m.stats[primaryKey] = clamp(Math.round(m.stats[primaryKey] + (ok ? gainBase : gainBase * 0.4)), 1, 99);
-        m.hidden.stress = clamp(m.hidden.stress + (ok ? rand(8, 16) : rand(16, 26)), 0, 100);
-        if (m.contract === 'FULL_TIME') {
-          m.hidden.loyalty = clamp(m.hidden.loyalty + (ok ? 2 : -3), 0, 100);
-        }
-      }
-
-      if (ok && !q.isFake) {
-        s.stats.questsCleared += 1;
-        if (q.isSRank) s.stats.sQuestCleared += 1;
-        let pay = q.reward;
-        // Freelance commission share
-        const flCount = team.filter((m) => m.contract === 'FREELANCE').length;
-        const flShare = Math.round(pay * flCount * 0.22);
-        pay -= flShare;
-
-        // Fraud / skimming check
-        const lowEthics = team.find((m) => m.hidden.ethics < 46 && Math.random() < 0.38);
-        if (lowEthics) {
-          const skim = Math.round(pay * 0.22);
-          if (rand(1, 100) <= auditPow) {
-            s.stats.fraudCaught += 1;
-            lowEthics.revealed = 2;
-            lowEthics.hidden.loyalty = clamp(lowEthics.hidden.loyalty - 10, 0, 100);
-            pushLine(`【監査摘発】${lowEthics.name} が「${q.title}」で水増し請求を試みるも未然に阻止！`, 'warn');
-          } else {
-            pay -= skim;
-            pushLine(`【疑惑】「${q.title}」の精算に不審な差額 (-${yen(skim)})。監査強化を推奨。`, 'warn');
-          }
-        }
-
-        if (q.delay === 0) {
-          revenue += pay;
-          pushLine(`案件成功「${q.title}」 即時入金 +${yen(pay)}${flShare ? ` (委託費 -${yen(flShare)})` : ''}`, 'ok');
-        } else {
-          let dy = s.meta.year;
-          let dm = s.meta.month + q.delay;
-          while (dm > 12) { dm -= 12; dy += 1; }
-          s.finance.receivables.push({ dueYear: dy, dueMonth: dm, amount: pay, label: q.title });
-          pushLine(`案件成功「${q.title}」 売掛金 ${yen(pay)}（Y${dy} M${dm}入金予定）`, 'ok');
-        }
-        s.guild.reputation = clamp(s.guild.reputation + (q.isSRank ? 6 : 2), 0, 100);
-        if (q.isSRank || Math.random() < 0.35) updateRank(s, -1);
-      } else {
-        const msg = q.isFake ? `偽依頼に遭遇！「${q.title}」報酬ゼロ・信用低下。` : `案件失敗「${q.title}」（成功率${chance}%）`;
-        pushLine(msg, 'bad');
-        s.guild.reputation = clamp(s.guild.reputation - 3, 0, 100);
-        // Injury / PERMADEATH risk on hard failure
-        const victim = pick(team);
-        const deathRisk = q.diffTrue >= 68 && victim.hidden.stress >= 55 ? 0.22 : 0.08;
-        if (Math.random() < deathRisk) {
-          victim.status = 'DEAD';
-          s.stats.losses += 1;
-          const ins = 180000;
-          revenue += ins;
-          pushLine(`【ロスト】${victim.name} が「${q.title}」で殉職…（ギルド保険金 +${yen(ins)} / 弔慰処理）`, 'bad');
-        } else if (Math.random() < 0.45) {
-          victim.status = 'INJURED';
-          victim.recoverMonths = rand(1, 2);
-          pushLine(`【負傷】${victim.name} が重傷で ${victim.recoverMonths}ヶ月離脱。`, 'warn');
-        }
+    const beforeAch = new Set(s.achievements || []);
+    const res = E.advanceMonthCore(s);
+    for (const id of s.achievements || []) {
+      if (!beforeAch.has(id)) {
+        const info = D.ACHIEVEMENTS.find((a) => a.id === id);
+        if (info) showToast(`🏆 実績解除: ${info.name}`);
       }
     }
+    scheduleAutoSave(true);
 
-    // 3. Fixed costs
-    const fc = monthlyFixedCost(s);
-    const totalCost = fc.total;
-    const profit = revenue - totalCost;
-    s.finance.cash += profit;
-    if (profit > 0) s.stats.blackMonths += 1;
-    pushLine(
-      `月次収支: 収入 ${yen(revenue)} / 固定費 ${yen(totalCost)}（給与${yen(fc.salaries)}・設備${yen(fc.upkeep)}・利子${yen(fc.interest)}） → ${profit >= 0 ? '+' : ''}${yen(profit)}`,
-      profit >= 0 ? 'ok' : 'bad'
-    );
-
-    s.finance.history.push({
-      label: `${s.meta.year}/${s.meta.month}`,
-      profit,
-      cash: s.finance.cash,
-    });
-    if (s.finance.history.length > 18) s.finance.history.shift();
-
-    // 4. Recovery & passive lounge healing
-    for (const m of s.members) {
-      if (m.status === 'INJURED') {
-        m.recoverMonths -= 1;
-        if (m.recoverMonths <= 0) {
-          m.status = 'ACTIVE';
-          pushLine(`${m.name} が負傷から復帰した！`, 'ok');
-        }
-      } else if (m.status === 'ACTIVE') {
-        const heal = 4 + (s.facilities.lounge || 1) * 3;
-        m.hidden.stress = clamp(m.hidden.stress - heal, 0, 100);
-        // Poaching risk for ambitious low-loyalty members
-        if (m.hidden.loyalty < 36 && m.hidden.ambition > 65 && Math.random() < 0.16 && activeMembers(s).length > 2) {
-          m.status = 'QUIT';
-          pushLine(`【引き抜き】${m.name} が他ギルドへ移籍してしまった…`, 'bad');
-        }
-      }
-    }
-
-    // 5. Check bankruptcy
-    if (s.finance.cash < -500000) {
-      s.meta.gameOver = true;
-      addLog('資金ショートによりギルドは破産した…');
-      scheduleAutoSave(true);
+    if (res.gameOver) {
       showEnding(true);
       return;
     }
 
-    // 6. Tournament check (June = Summer Cup, December = Crown Cup)
-    const wasJune = s.meta.month === 6;
-    const wasDec = s.meta.month === 12;
-
-    // Advance calendar
-    const prevYear = s.meta.year;
-    s.meta.month += 1;
-    if (s.meta.month > 12) {
-      s.meta.month = 1;
-      s.meta.year += 1;
-      // Aging
-      for (const m of s.members) {
-        if (m.status !== 'DEAD' && m.status !== 'QUIT') m.age += 1;
-      }
-      // Shift economy
-      const eRoll = Math.random();
-      s.economy = eRoll < 0.22 ? 'boom' : eRoll < 0.42 ? 'recession' : eRoll < 0.52 ? 'special' : 'normal';
-      pushLine(`年明け景気予測: ${econLabel(s.economy)}`, 'warn');
-    } else if (Math.random() < 0.12) {
-      s.economy = pick(['boom', 'normal', 'recession', 'special']);
-    }
-
-    s.quests = genMonthlyQuests(s);
-    s.recruits = genRecruits(s);
-    checkAchievements(s);
-    for (const l of lines) addLog(l.text);
-    scheduleAutoSave(true);
+    const wasJune = res.tournament === 'SUMMER';
+    const wasDec = res.tournament === 'CROWN';
 
     if (wasJune || wasDec) {
       await playTransition(
         wasDec ? 'DECEMBER · GRAND FINAL' : 'JUNE · SUMMER CUP',
         wasDec ? '王座決定戦' : '夏季杯 開幕',
-        `出場部門: ${D.DIVISIONS.find((d) => d.id === s.selectedDivision).name}`,
+        `出場部門: ${(D.DIVISIONS.find((d) => d.id === s.selectedDivision) || D.DIVISIONS[0]).name}`,
         650
       );
-      runTournament(wasDec ? 'CROWN' : 'SUMMER', () => {
-        if (wasDec && prevYear === 5 && !s.meta.endingShown) {
+      runTournament(res.tournament, () => {
+        if (wasDec && res.prevYear === 5 && !s.meta.endingShown) {
           s.meta.endingShown = true;
           scheduleAutoSave(true);
           showEnding(false);
         } else {
           renderGame();
+          if (s.pendingRingi) openRingiModal();
         }
       });
       return;
@@ -778,11 +451,24 @@
     await playTransition(
       `YEAR ${s.meta.year}`,
       `${s.meta.month}月`,
-      `景気: ${econLabel(s.economy)} / 現金: ${yen(s.finance.cash)}`,
+      `${E.getCompanyPhase(s).name} / 景気: ${econLabel(s.economy)} / 現金: ${yen(s.finance.cash)}`,
       380
     );
-    showMonthModal(prevYear, wasDec ? 12 : s.meta.month - 1, lines);
+    showMonthModal(res.prevYear, res.prevMonth, res.lines);
     renderGame();
+  }
+
+  function openRingiModal() {
+    const s = runtime.state;
+    const ev = s && s.pendingRingi;
+    if (!ev) return;
+    $('ringi-modal-tag').textContent = `稟議・決裁 · ${ev.tag}`;
+    $('ringi-modal-title').textContent = ev.title;
+    $('ringi-modal-body').textContent = ev.body;
+    $('ringi-modal-options').innerHTML = ev.options
+      .map((o) => `<button type="button" class="ringi-opt" data-ringi-opt="${esc(o.id)}"><strong>${esc(o.label)}</strong><span>${esc(o.sub)}</span></button>`)
+      .join('');
+    $('modal-ringi').classList.remove('hidden');
   }
 
   function showMonthModal(y, m, lines) {
@@ -793,102 +479,18 @@
     $('modal-month').classList.remove('hidden');
   }
 
-  // --- Multi-Division Tournament Engine ---
+  // --- Multi-Division Tournament Engine (delegated to guild/engine.js) ---
   function runTournament(kind, onDone) {
     const s = runtime.state;
-    const div = D.DIVISIONS.find((d) => d.id === s.selectedDivision) || D.DIVISIONS[0];
-    const rivalPool = s.rivals.slice().sort((a, b) => a.rank - b.rank);
-    const rival = rivalPool[clamp(s.guild.rank - 2, 0, rivalPool.length - 1)] || rivalPool[0];
-
-    // Loyalty participation check
-    const rawSquad = activeMembers(s).filter((m) => m.inSquad && m.contract === 'FULL_TIME').slice(0, 5);
-    const squad = [];
-    const logs = [];
-    for (const m of rawSquad) {
-      if (m.hidden.loyalty < 40) {
-        logs.push(`⚠ ${m.name}（忠誠${m.hidden.loyalty}）は出場を辞退した！`);
-      } else if (m.hidden.loyalty < 60) {
-        s.finance.cash -= 25000;
-        m.hidden.stress = clamp(m.hidden.stress + 8, 0, 100);
-        logs.push(`△ ${m.name} は出場手当(¥25,000)を条件に渋々参戦。`);
-        squad.push(m);
-      } else {
-        logs.push(`◎ ${m.name}（前衛/後衛: ${m.row}）が快く参戦！`);
-        squad.push(m);
+    const beforeAch = new Set(s.achievements || []);
+    const res = E.runTournamentCore(s, kind);
+    for (const id of s.achievements || []) {
+      if (!beforeAch.has(id)) {
+        const info = D.ACHIEVEMENTS.find((a) => a.id === id);
+        if (info) showToast(`🏆 実績解除: ${info.name}`);
       }
     }
-    if (!squad.length) {
-      const fb = activeMembers(s)[0];
-      if (fb) squad.push(fb);
-    }
-
-    const tactic = s.tactic;
-    const atkMult = tactic === 'AGGRESSIVE' ? 1.15 : tactic === 'DEFENSIVE' ? 0.90 : tactic === 'FOCUS' ? 1.10 : 0.78;
-    const defMult = tactic === 'AGGRESSIVE' ? 1.15 : tactic === 'DEFENSIVE' ? 0.80 : tactic === 'SAFE' ? 0.55 : 1.0;
-
-    let won = false;
-    let pHp = 100;
-    let eHp = 100;
-    const rivalPow = rival.power + (kind === 'CROWN' ? 8 : 0) + (rival.specialty === div.id ? 6 : 0);
-
-    if (div.isBattle) {
-      const pAtk =
-        (squad.reduce((a, m) => a + m.stats.combat * 0.75 + m.stats.magic * 0.35, 0) / Math.max(1, squad.length)) *
-        atkMult;
-      logs.push(`━━━ 【${div.name}】 対戦相手: ${rival.name}（総合${rivalPow}） ━━━`);
-      for (let round = 1; round <= 6 && pHp > 0 && eHp > 0; round++) {
-        const hit = Math.round(clamp(16 + (pAtk - rivalPow * 0.6) * 0.45 + rand(-6, 9), 8, 34));
-        const eHit = Math.round(clamp((15 + (rivalPow - pAtk * 0.55) * 0.4 + rand(-6, 8)) * defMult, 6, 30));
-        eHp = Math.max(0, eHp - hit);
-        pHp = Math.max(0, pHp - eHit);
-        const actor = pick(squad);
-        logs.push(`R${round}: ${actor.name} の連携撃！ ${rival.name}に ${hit} dmg（敵HP ${eHp}%） / 反撃 ${eHit} dmg（自HP ${pHp}%）`);
-      }
-      won = eHp <= pHp;
-    } else {
-      // Explore / Magic / Negotiate scored competition!
-      let pScore = 0;
-      let eScore = 0;
-      logs.push(`━━━ 【${div.name}】 対戦相手: ${rival.name}（専門:${rival.specialty}） ━━━`);
-      for (let stage = 1; stage <= 4; stage++) {
-        const actor = pick(squad);
-        const statVal = actor.stats[div.primary] * 0.72 + actor.stats[div.secondary] * 0.35;
-        const pts = Math.round(clamp((statVal * atkMult * 0.36) + rand(2, 12), 10, 38));
-        const ePts = Math.round(clamp((rivalPow * 0.32) + rand(1, 11), 9, 34));
-        pScore += pts;
-        eScore += ePts;
-        logs.push(`第${stage}課題: ${actor.name} が活躍 +${pts}pt（累計${pScore}） / ${rival.name} +${ePts}pt（累計${eScore}）`);
-      }
-      pHp = clamp(Math.round((pScore / Math.max(1, pScore + eScore)) * 100), 10, 95);
-      eHp = 100 - pHp;
-      won = pScore >= eScore;
-    }
-
-    // Outcome rewards / permadeath risk on aggressive battle loss
-    let prize = 0;
-    let outcomeMsg = '';
-    if (won) {
-      prize = kind === 'CROWN' ? 950000 : 480000;
-      s.finance.cash += prize;
-      if (kind === 'CROWN') s.stats.crownWins += 1;
-      else s.stats.summerWins += 1;
-      updateRank(s, kind === 'CROWN' ? -2 : -1);
-      s.guild.reputation = clamp(s.guild.reputation + 10, 0, 100);
-      outcomeMsg = `🏆 優勝・勝利！ 賞金 ${yen(prize)} 獲得 / ランク上昇（現在 ${s.guild.rank}位）`;
-    } else {
-      prize = kind === 'CROWN' ? 180000 : 80000;
-      s.finance.cash += prize;
-      updateRank(s, 1);
-      outcomeMsg = `敗北… 参加賞 ${yen(prize)} / ランク低下（現在 ${s.guild.rank}位）`;
-      if (div.isBattle && tactic === 'AGGRESSIVE' && squad.length && Math.random() < 0.25) {
-        const victim = pick(squad);
-        victim.status = 'DEAD';
-        s.stats.losses += 1;
-        s.finance.cash += 200000;
-        logs.push(`【悲報】強攻策の末、${victim.name} が競技中に死亡（ロスト）… 慰謝料保険 +¥200,000`);
-      }
-    }
-    checkAchievements(s);
+    const { outcomeMsg, pHp, eHp, logs, rival, div } = res;
     scheduleAutoSave(true);
 
     // Animate tournament modal
@@ -939,26 +541,16 @@
 
   function showEnding(isGameOver) {
     const s = runtime.state;
-    let rank = 'D';
-    if (!isGameOver) {
-      const score =
-        (13 - s.guild.rank) * 10 +
-        Math.min(40, Math.floor(s.finance.cash / 150000)) +
-        s.stats.crownWins * 18 +
-        s.stats.summerWins * 8 +
-        s.achievements.length * 4;
-      rank = score >= 140 ? 'S' : score >= 105 ? 'A' : score >= 75 ? 'B' : score >= 48 ? 'C' : 'D';
-      if (rank === 'S' && !s.achievements.includes('ending_s')) {
-        s.achievements.push('ending_s');
-      }
-    }
-    $('ending-eyebrow').textContent = isGameOver ? 'BANKRUPTCY · GAME OVER' : 'YEAR 5 · FINAL EVALUATION';
+    const ev = E.evaluateEnding(s, isGameOver);
+    $('ending-eyebrow').textContent = isGameOver ? 'BANKRUPTCY · GAME OVER' : `YEAR 5 · FINAL EVALUATION (SCORE ${ev.score})`;
     $('ending-title').textContent = isGameOver ? 'ギルド破産…' : `${s.guild.name} 5年次決算`;
-    $('ending-rank-badge').textContent = isGameOver ? '×' : rank;
+    $('ending-rank-badge').textContent = ev.rank;
+    const titleEl = $('ending-leader-title');
+    if (titleEl) titleEl.textContent = `称号: ${ev.title}`;
     $('ending-summary').innerHTML = `
       <div>最終ランク: <strong>${s.guild.rank}位</strong> / 現金: <strong class="mono">${yen(s.finance.cash)}</strong> / 借入: <strong class="mono">${yen(s.finance.debt)}</strong></div>
-      <div>完遂案件: <strong>${s.stats.questsCleared}件</strong>（うちS級 ${s.stats.sQuestCleared}件） / 不正摘発: <strong>${s.stats.fraudCaught}回</strong></div>
-      <div>大会優勝: 夏季杯 <strong>${s.stats.summerWins}回</strong> / 王座決定戦 <strong>${s.stats.crownWins}回</strong></div>
+      <div>完遂案件: <strong>${s.stats.questsCleared}件</strong>（うちS級 ${s.stats.sQuestCleared}件） / 不正摘発: <strong>${s.stats.fraudCaught}回</strong> / 虚偽報告看破: <strong>${s.stats.liesCaught || 0}回</strong></div>
+      <div>大会優勝: 夏季杯 <strong>${s.stats.summerWins}回</strong> / 王座決定戦 <strong>${s.stats.crownWins}回</strong> / 稟議決裁: <strong>${s.stats.ringiResolved || 0}件</strong></div>
       <div>ロスト（殉職）: <strong>${s.stats.losses}名</strong> / 実績達成: <strong>${s.achievements.length}/${D.ACHIEVEMENTS.length}</strong></div>`;
     $('btn-ending-continue').classList.toggle('hidden', isGameOver);
     $('modal-ending').classList.remove('hidden');
@@ -1010,9 +602,12 @@
   function renderGame() {
     const s = runtime.state;
     if (!s) return;
+    const phase = E.getCompanyPhase(s);
 
     // Topbar HUD
     $('hud-date').textContent = `Y${s.meta.year} M${s.meta.month}${s.meta.year > 5 ? ' (継続)' : ''}`;
+    const phaseEl = $('hud-phase');
+    if (phaseEl) phaseEl.textContent = `P${phase.id}: ${phase.name}`;
     $('hud-econ').textContent = `景気: ${econLabel(s.economy)}`;
     $('hud-rank').textContent = `ランク ${s.guild.rank}位`;
     $('hud-cash').textContent = yen(s.finance.cash);
@@ -1022,12 +617,15 @@
     $('hud-cf').className = `hud-val mono ${cf >= 0 ? 'pos' : 'neg'}`;
     $('hud-debt').textContent = yen(s.finance.debt);
     $('nav-quest-badge').textContent = String(s.quests.filter((q) => !q.assignedIds.length).length);
+    const ringiBadge = $('nav-ringi-badge');
+    if (ringiBadge) ringiBadge.classList.toggle('hidden', !s.pendingRingi);
 
     // Dynamic atmospheric backdrop
     const bgMap = {
       overview: s.finance.cash < 300000 ? './assets/bg_crisis.webp' : './assets/bg_office.webp',
       quests: './assets/bg_market.webp',
       members: './assets/bg_office.webp',
+      org: './assets/bg_office.webp',
       tournament: './assets/bg_arena.webp',
       finance: './assets/bg_market.webp',
       ach: './assets/bg_office.webp',
@@ -1042,6 +640,7 @@
     if (runtime.tab === 'overview') stage.innerHTML = renderOverview(s);
     else if (runtime.tab === 'quests') stage.innerHTML = renderQuests(s);
     else if (runtime.tab === 'members') stage.innerHTML = renderMembers(s);
+    else if (runtime.tab === 'org') stage.innerHTML = renderOrg(s);
     else if (runtime.tab === 'tournament') stage.innerHTML = renderTournament(s);
     else if (runtime.tab === 'finance') stage.innerHTML = renderFinance(s);
     else if (runtime.tab === 'ach') stage.innerHTML = renderAch(s);
@@ -1127,18 +726,20 @@
   function renderMembers(s) {
     return `
       <div class="panel">
-        <h3><span>在籍メンバー（${s.members.length}名 / 上限10名）</span><span class="muted">選択 → 右で面談・昇給・休養・登用</span></h3>
+        <h3><span>在籍メンバー（${E.aliveMembers(s).length}名 / 上限28名）</span><span class="muted">選択 → 右で面談・昇給・休養・登用</span></h3>
         <div class="member-grid">
           ${s.members
             .map((m) => {
               const sel = runtime.selectedMemberId === m.id ? 'selected' : '';
               const stTag = m.status === 'DEAD' ? '<span class="pill danger">殉職</span>' : m.status === 'QUIT' ? '<span class="pill danger">移籍</span>' : m.status === 'INJURED' ? `<span class="pill warn">負傷${m.recoverMonths}M</span>` : `<span class="pill ${m.contract === 'FULL_TIME' ? 'ok' : 'warn'}">${m.contract === 'FULL_TIME' ? '専属' : 'フリー'}</span>`;
+              const isMgr = E.DEPT_IDS.find((d) => s.managers && s.managers[d] === m.id);
+              const mgrTag = isMgr ? `<span class="pill srank">${D.STAT_LABELS[isMgr]}部長</span>` : '';
               return `
                 <div class="member-card ${sel} ${m.status === 'DEAD' || m.status === 'QUIT' ? 'dead' : ''}" data-pick-member="${m.id}">
                   <img class="member-avatar" src="./assets/${esc(m.portrait)}.webp" alt="${esc(m.name)}" />
                   <div class="member-info">
-                    <div class="member-name"><span>${esc(m.name)}</span>${stTag}</div>
-                    <div class="member-role">${esc(m.roleLabel)} · ${m.age}歳 · ${m.contract === 'FULL_TIME' ? `${yen(m.salary)}/月` : '成果報酬'}</div>
+                    <div class="member-name"><span>${esc(m.name)}</span><span>${mgrTag} ${stTag}</span></div>
+                    <div class="member-role">${esc(m.roleLabel)} · ${m.gender === 'F' ? '♀' : '♂'} ${m.age}歳 · 統率${m.leadership || 50} · ${m.contract === 'FULL_TIME' ? `${yen(m.salary)}/月` : '成果報酬'}</div>
                     <div class="mini-stats mono">
                       <span>武:${m.stats.combat}</span><span>探:${m.stats.explore}</span>
                       <span>魔:${m.stats.magic}</span><span>交:${m.stats.negotiate}</span>
@@ -1150,25 +751,86 @@
         </div>
       </div>
       <div class="panel">
-        <h3><span>今月の応募・スカウト候補</span><span class="muted">毎月入れ替わり</span></h3>
+        <h3><span>今月の応募・スカウト候補</span><span class="muted">毎月入れ替わり（面接推定値）</span></h3>
         <div class="member-grid">
           ${s.recruits
-            .map(
-              (r) => `
+            .map((r) => {
+              const st = r.interviewStats || r.stats;
+              return `
               <div class="member-card">
                 <img class="member-avatar" src="./assets/${esc(r.portrait)}.webp" alt="${esc(r.name)}" />
                 <div class="member-info">
                   <div class="member-name"><span>${esc(r.name)}</span><span class="pill">${r.contract === 'FULL_TIME' ? '専属' : 'フリー'}</span></div>
-                  <div class="member-role">${esc(r.roleLabel)} · ${r.age}歳</div>
+                  <div class="member-role">${esc(r.roleLabel)} · ${r.gender === 'F' ? '♀' : '♂'} ${r.age}歳 · 統率${r.leadership || 50}</div>
                   <div class="mini-stats mono">
-                    <span>武:${r.stats.combat}</span><span>探:${r.stats.explore}</span>
-                    <span>魔:${r.stats.magic}</span><span>交:${r.stats.negotiate}</span>
+                    <span>武:${st.combat}?</span><span>探:${st.explore}?</span>
+                    <span>魔:${st.magic}?</span><span>交:${st.negotiate}?</span>
                   </div>
                   <button class="btn small primary" style="margin-top:6px" data-hire="${r.id}">採用 (${yen(r.contract === 'FULL_TIME' ? 80000 : 20000)})</button>
                 </div>
-              </div>`
-            )
+              </div>`;
+            })
             .join('')}
+        </div>
+      </div>`;
+  }
+
+  function renderOrg(s) {
+    const phase = E.getCompanyPhase(s);
+    const active = activeMembers(s);
+    const ringiBlock = s.pendingRingi
+      ? `<div class="panel ringi-card">
+          <h3><span>⚡ 未決裁の稟議: ${esc(s.pendingRingi.title)}</span><span class="pill warn">${esc(s.pendingRingi.tag)}</span></h3>
+          <div class="muted" style="font-size:12px">${esc(s.pendingRingi.body)}</div>
+          <div class="ringi-opts">
+            ${s.pendingRingi.options.map((o) => `<button type="button" class="ringi-opt" data-ringi-opt="${esc(o.id)}"><strong>${esc(o.label)}</strong><span>${esc(o.sub)}</span></button>`).join('')}
+          </div>
+        </div>`
+      : `<div class="panel"><h3><span>稟議・決裁ボックス</span><span class="pill ok">未決裁なし</span></h3><div class="muted" style="font-size:12px">現在、経営判断を待つ稟議はありません。月を進めると案件・コンプライアンス・幹部人事などの稟議が上がります。</div></div>`;
+
+    return `
+      ${ringiBlock}
+      <div class="panel">
+        <h3><span>組織フェイズ: Phase ${phase.id} — ${esc(phase.name)}</span><span class="pill ok">在籍 ${E.aliveMembers(s).length}/28名</span></h3>
+        <div class="muted" style="font-size:12px">${esc(phase.desc)}</div>
+      </div>
+      <div class="panel">
+        <h3>経営方針（EXECUTIVE POLICY）</h3>
+        <div class="div-grid">
+          ${D.EXEC_POLICIES.map(
+            (p) => `
+            <div class="div-card ${s.execPolicy === p.id ? 'active' : ''}" data-pick-policy="${p.id}">
+              <div class="div-card-title">${esc(p.name)}</div>
+              <div class="div-card-desc">${esc(p.desc)}</div>
+            </div>`
+          ).join('')}
+        </div>
+      </div>
+      <div class="panel">
+        <h3><span>部門長（部長）任命</span><span class="muted">Phase 2以降、未配置案件を自動委譲</span></h3>
+        <div class="mgr-grid">
+          ${E.DEPT_IDS.map((dept) => {
+            const curId = s.managers ? s.managers[dept] : null;
+            const mgr = curId ? s.members.find((m) => m.id === curId && m.status === 'ACTIVE') : null;
+            return `
+              <div class="mgr-card">
+                <div class="mgr-head">
+                  <span class="pill ${dept}">${D.STAT_LABELS[dept]}部門</span>
+                  <span class="muted" style="font-size:11px">${mgr ? `統率 ${mgr.leadership}` : '空席'}</span>
+                </div>
+                <div class="mgr-body">
+                  ${mgr ? `<img src="./assets/${esc(mgr.portrait)}.webp" alt="${esc(mgr.name)}" /><div><div style="font-weight:800;font-size:12px">${esc(mgr.name)}</div><div class="muted" style="font-size:10px">${mgr.age}歳 · 忠誠 ${estRange(mgr.hidden.loyalty, mgr.revealed)} / 倫理 ${estRange(mgr.hidden.ethics, mgr.revealed)}</div></div>` : '<div class="muted" style="font-size:11px">部長が未任命です</div>'}
+                </div>
+                <select data-set-mgr="${dept}">
+                  <option value="">（空席にする）</option>
+                  ${active
+                    .slice()
+                    .sort((a, b) => (b.leadership || 0) - (a.leadership || 0))
+                    .map((m) => `<option value="${m.id}" ${curId === m.id ? 'selected' : ''}>${esc(m.name)}（統率${m.leadership || 50} / ${m.age}歳）</option>`)
+                    .join('')}
+                </select>
+              </div>`;
+          }).join('')}
         </div>
       </div>`;
   }
@@ -1227,7 +889,7 @@
           <div class="kpi"><div class="kpi-label">現金</div><div class="kpi-val mono">${yen(s.finance.cash)}</div></div>
           <div class="kpi"><div class="kpi-label">借入金</div><div class="kpi-val mono">${yen(s.finance.debt)}</div></div>
           <div class="kpi"><div class="kpi-label">給与計</div><div class="kpi-val mono">${yen(fc.salaries)}</div></div>
-          <div class="kpi"><div class="kpi-label">設備維持費</div><div class="kpi-val mono">${yen(fc.upkeep)}</div></div>
+          <div class="kpi"><div class="kpi-label">設備維持費</div><div class="kpi-val mono">${yen(fc.upkeep)}</div><div class="kpi-sub">間接管理費: ${yen(fc.overhead || 0)}</div></div>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
           <button class="btn" data-borrow="500000">＋ 融資 ¥500,000</button>
@@ -1359,7 +1021,7 @@
         const sv = runtime.slots[slot];
         if (!sv || !sv.data) return;
         runtime.activeSlot = slot;
-        runtime.state = sv.data;
+        runtime.state = E.migrateState(sv.data);
         await playTransition(`SLOT ${slot} · LOADING`, sv.guild_name, `Y${sv.year} M${sv.month} — ランク ${sv.rank}位`, 700);
         showScene('scene-game');
         renderGame();
@@ -1422,6 +1084,16 @@
       if (div) { runtime.state.selectedDivision = div.dataset.pickDiv; scheduleAutoSave(); renderGame(); return; }
       const tac = e.target.closest('[data-pick-tactic]');
       if (tac) { runtime.state.tactic = tac.dataset.pickTactic; scheduleAutoSave(); renderGame(); return; }
+      const pol = e.target.closest('[data-pick-policy]');
+      if (pol) { runtime.state.execPolicy = pol.dataset.pickPolicy; showToast(`経営方針を変更しました`); scheduleAutoSave(); renderGame(); return; }
+      const rg = e.target.closest('[data-ringi-opt]');
+      if (rg) {
+        const msg = E.resolveRingi(runtime.state, rg.dataset.ringiOpt);
+        if (msg) showToast(msg);
+        scheduleAutoSave(true);
+        renderGame();
+        return;
+      }
       const br = e.target.closest('[data-borrow]');
       if (br) { borrow(Number(br.dataset.borrow)); return; }
       const rp = e.target.closest('[data-repay]');
@@ -1430,6 +1102,27 @@
       if (up) { upgradeFacility(up.dataset.upgrade); return; }
     });
 
+    $('main-stage').addEventListener('change', (e) => {
+      const sel = e.target.closest('[data-set-mgr]');
+      if (sel && runtime.state) {
+        const val = sel.value || null;
+        E.setManager(runtime.state, sel.dataset.setMgr, val);
+        scheduleAutoSave(true);
+        renderGame();
+      }
+    });
+
+    $('modal-ringi').addEventListener('click', (e) => {
+      const rg = e.target.closest('[data-ringi-opt]');
+      if (!rg || !runtime.state) return;
+      const msg = E.resolveRingi(runtime.state, rg.dataset.ringiOpt);
+      $('modal-ringi').classList.add('hidden');
+      if (msg) showToast(msg);
+      scheduleAutoSave(true);
+      renderGame();
+    });
+    $('btn-ringi-later').addEventListener('click', () => $('modal-ringi').classList.add('hidden'));
+
     $('inspector').addEventListener('click', (e) => {
       const a = e.target.closest('[data-assign-q]');
       if (a) { toggleAssign(a.dataset.assignQ, a.dataset.assignM); return; }
@@ -1437,7 +1130,10 @@
       if (act) { memberAction(act.dataset.mid, act.dataset.mact); return; }
     });
 
-    $('btn-month-close').addEventListener('click', () => $('modal-month').classList.add('hidden'));
+    $('btn-month-close').addEventListener('click', () => {
+      $('modal-month').classList.add('hidden');
+      if (runtime.state && runtime.state.pendingRingi) openRingiModal();
+    });
     $('btn-trny-speed').addEventListener('click', () => {
       runtime.trnySpeed = runtime.trnySpeed === 1 ? 2 : runtime.trnySpeed === 2 ? 4 : 1;
       $('btn-trny-speed').textContent = `速度: ${runtime.trnySpeed}x`;
@@ -1503,7 +1199,7 @@
     }
 
     // --- Unified Scene-Aware Navigation Helpers (Keyboard + Gamepad) ---
-    const TAB_ORDER = ['overview', 'quests', 'members', 'tournament', 'finance', 'ach'];
+    const TAB_ORDER = ['overview', 'quests', 'members', 'org', 'tournament', 'finance', 'ach'];
     let slotCursor = 1;
 
     function currentScene() {
@@ -1587,6 +1283,7 @@
 
     function handleActionBack() {
       if (!$('modal-help').classList.contains('hidden')) { $('modal-help').classList.add('hidden'); return; }
+      if (!$('modal-ringi').classList.contains('hidden')) { $('modal-ringi').classList.add('hidden'); return; }
       if (!$('modal-month').classList.contains('hidden')) { $('modal-month').classList.add('hidden'); return; }
       if (!$('new-guild-panel').classList.contains('hidden')) { $('new-guild-panel').classList.add('hidden'); return; }
       if (!$('modal-tournament').classList.contains('hidden') && !$('btn-trny-close').classList.contains('hidden')) {
@@ -1655,7 +1352,7 @@
       }
 
       if (sc === 'game') {
-        if (e.key >= '1' && e.key <= '6') {
+        if (e.key >= '1' && e.key <= '7') {
           e.preventDefault();
           runtime.tab = TAB_ORDER[Number(e.key) - 1];
           renderGame();

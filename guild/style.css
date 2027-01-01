@@ -893,3 +893,97 @@ body.theme-pc98 .btn.primary.strong { background: #ffff00; color: #000; border-c
   color: var(--blue);
 }
 
+/* GUILD-98 v2: Org, Managers, Executive Policies & Ringi */
+.nav-badge.alert {
+  background: var(--red);
+  color: #fff;
+}
+.ringi-card {
+  border-color: rgba(210, 153, 34, 0.55);
+}
+.ringi-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.ringi-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: #fff;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: border-color .15s ease, background .15s ease;
+}
+.ringi-opt:hover {
+  border-color: var(--gold);
+  background: rgba(210, 153, 34, 0.14);
+}
+.ringi-opt strong { font-size: 13px; }
+.ringi-opt span { font-size: 11px; color: var(--muted); }
+.mgr-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.mgr-card {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mgr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 800;
+  font-size: 13px;
+}
+.mgr-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mgr-body img {
+  width: 44px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.mgr-card select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #0d1016;
+  border: 1px solid var(--border);
+  color: #fff;
+  font-size: 12px;
+}
+.ending-leader-title {
+  display: inline-block;
+  margin-bottom: 10px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--gold);
+  background: rgba(210, 153, 34, 0.18);
+  color: #ffe08a;
+  font-size: 13px;
+  font-weight: 800;
+}
+@media (max-width: 780px) {
+  .mgr-grid { grid-template-columns: 1fr; }
+}
+
+
