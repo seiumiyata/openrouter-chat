@@ -116,9 +116,11 @@
         </div>
       </div>
       <div class="tb-right">
+        <span id="hud-pad" class="sync-badge hidden" title="コントローラー接続中">🎮 PAD</span>
         <span id="hud-save-badge" class="sync-badge online" title="Cloudflare D1 オートセーブ">☁ AUTO</span>
+        <button id="btn-help" type="button" class="btn small ghost" title="操作ガイド (?)">?</button>
         <button id="btn-theme" type="button" class="btn small ghost" title="テーマ切替 (v)">STD</button>
-        <button id="btn-next-month" type="button" class="btn primary strong">次の月へ ▶</button>
+        <button id="btn-next-month" type="button" class="btn primary strong" title="次の月へ (N)">次の月へ ▶</button>
       </div>
     </header>
 
@@ -207,6 +209,51 @@
           <button id="btn-ending-continue" type="button" class="btn primary strong">6年目以降を継続する</button>
           <button id="btn-ending-title" type="button" class="btn ghost">タイトルへ戻る</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Controls Help Modal (?) -->
+  <div id="modal-help" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+    <div class="modal-card wide">
+      <h2 id="help-modal-title">操作ガイド（キーボード / マウス / コントローラー）</h2>
+      <div class="help-cols">
+        <div class="help-box">
+          <h3>⌨ キーボード</h3>
+          <ul>
+            <li><b>1〜6 / Tab</b>: タブ切替</li>
+            <li><b>↑↓←→ / hjkl</b>: カーソル移動</li>
+            <li><b>Space / A</b>: 案件へ自動配置</li>
+            <li><b>M / R / U</b>: 面談 / 休養 / 昇給・登用</li>
+            <li><b>N</b>: 次の月へ進む</li>
+            <li><b>V / ?</b>: テーマ切替 / ヘルプ</li>
+            <li><b>Enter / Esc</b>: 決定 / 戻る</li>
+          </ul>
+        </div>
+        <div class="help-box">
+          <h3>🖱 マウス</h3>
+          <ul>
+            <li><b>クリック</b>: 選択・ボタン実行</li>
+            <li><b>案件ダブルクリック</b>: 最適メンバーを自動配置</li>
+            <li><b>ホイール</b>: ステージ / インスペクタ移動</li>
+            <li><b>下部バー</b>: F1〜F5 / TASK / CAL 遷移</li>
+          </ul>
+        </div>
+        <div class="help-box">
+          <h3>🎮 コントローラー</h3>
+          <ul>
+            <li><b>十字 / 左スティック</b>: 選択移動</li>
+            <li><b>LB / RB</b>: タブ切替</li>
+            <li><b>A（決定）</b>: 実行 / 決定 / 次へ</li>
+            <li><b>B（戻る）</b>: 閉じる / 戻る</li>
+            <li><b>X</b>: 自動配置 / 面談 / 倍速</li>
+            <li><b>Y / Start</b>: 次の月へ / スキップ</li>
+            <li><b>Select</b>: ヘルプ表示</li>
+          </ul>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-help-close" type="button" class="btn primary">閉じる (Esc / B)</button>
       </div>
     </div>
   </div>

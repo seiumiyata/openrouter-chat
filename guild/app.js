@@ -1470,7 +1470,136 @@
       showScene('scene-title');
     });
 
-    // Global keyboard shortcuts (consistent with TASK-98 / CAL-98)
+    // --- Controls Help Modal ---
+    $('btn-help').addEventListener('click', () => $('modal-help').classList.toggle('hidden'));
+    $('btn-help-close').addEventListener('click', () => $('modal-help').classList.add('hidden'));
+
+    // --- Mouse QoL: Double-click a quest card to auto-assign the best available member ---
+    $('main-stage').addEventListener('dblclick', (e) => {
+      const qEl = e.target.closest('[data-pick-quest]');
+      if (!qEl || !runtime.state) return;
+      quickAutoAssignQuest(qEl.dataset.pickQuest);
+    });
+
+    function quickAutoAssignQuest(questId) {
+      const s = runtime.state;
+      const q = s && s.quests.find((x) => x.id === questId);
+      if (!q) return;
+      if (q.assignedIds.length >= 3) {
+        showToast('この案件は満員です（最大3名）');
+        return;
+      }
+      const busyIds = new Set(s.quests.flatMap((oq) => oq.assignedIds));
+      const candidates = activeMembers(s)
+        .filter((m) => !busyIds.has(m.id))
+        .sort((a, b) => (b.stats[q.type] || 0) - (a.stats[q.type] || 0));
+      const pickBest = candidates[0] || activeMembers(s).find((m) => !q.assignedIds.includes(m.id));
+      if (!pickBest) {
+        showToast('配置できるメンバーがいません');
+        return;
+      }
+      toggleAssign(q.id, pickBest.id);
+      showToast(`${pickBest.name} を「${q.title}」へ自動配置しました`);
+    }
+
+    // --- Unified Scene-Aware Navigation Helpers (Keyboard + Gamepad) ---
+    const TAB_ORDER = ['overview', 'quests', 'members', 'tournament', 'finance', 'ach'];
+    let slotCursor = 1;
+
+    function currentScene() {
+      if (!$('scene-opening').classList.contains('hidden')) return 'opening';
+      if (!$('scene-title').classList.contains('hidden')) return 'title';
+      if (!$('scene-slots').classList.contains('hidden')) return 'slots';
+      return 'game';
+    }
+
+    function openHelpToggle() {
+      $('modal-help').classList.toggle('hidden');
+    }
+
+    function highlightSlotCursor() {
+      document.querySelectorAll('.slot-card').forEach((el, idx) => {
+        el.classList.toggle('kb-focus', idx + 1 === slotCursor);
+      });
+    }
+
+    function cycleTab(delta) {
+      const idx = TAB_ORDER.indexOf(runtime.tab);
+      runtime.tab = TAB_ORDER[(idx + delta + TAB_ORDER.length) % TAB_ORDER.length];
+      renderGame();
+    }
+
+    function moveGameSelection(delta) {
+      const s = runtime.state;
+      if (!s) return;
+      if (runtime.tab === 'quests' && s.quests.length) {
+        const idx = Math.max(0, s.quests.findIndex((q) => q.id === runtime.selectedQuestId));
+        runtime.selectedQuestId = s.quests[(idx + delta + s.quests.length) % s.quests.length].id;
+        renderGame();
+      } else if (runtime.tab === 'members' && s.members.length) {
+        const idx = Math.max(0, s.members.findIndex((m) => m.id === runtime.selectedMemberId));
+        runtime.selectedMemberId = s.members[(idx + delta + s.members.length) % s.members.length].id;
+        renderGame();
+      } else if (runtime.tab === 'tournament') {
+        const ids = D.DIVISIONS.map((d) => d.id);
+        const idx = Math.max(0, ids.indexOf(s.selectedDivision));
+        s.selectedDivision = ids[(idx + delta + ids.length) % ids.length];
+        scheduleAutoSave();
+        renderGame();
+      } else {
+        cycleTab(delta);
+      }
+    }
+
+    function handleActionConfirm() {
+      if (!$('modal-help').classList.contains('hidden')) { $('modal-help').classList.add('hidden'); return; }
+      if (!$('modal-month').classList.contains('hidden')) { $('modal-month').classList.add('hidden'); return; }
+      if (!$('modal-tournament').classList.contains('hidden')) {
+        if (!$('btn-trny-close').classList.contains('hidden')) $('btn-trny-close').click();
+        else $('btn-trny-skip').click();
+        return;
+      }
+      if (!$('modal-ending').classList.contains('hidden')) {
+        if (!$('btn-ending-continue').classList.contains('hidden')) $('btn-ending-continue').click();
+        else $('btn-ending-title').click();
+        return;
+      }
+      const sc = currentScene();
+      if (sc === 'opening') { finishOpening(); return; }
+      if (sc === 'title') { $('btn-title-start').click(); return; }
+      if (sc === 'slots') {
+        const sv = runtime.slots[slotCursor];
+        if (sv && sv.data) {
+          const btn = document.querySelector(`[data-slot-load="${slotCursor}"]`);
+          if (btn) btn.click();
+        } else {
+          const btn = document.querySelector(`[data-slot-new="${slotCursor}"]`);
+          if (btn) btn.click();
+        }
+        return;
+      }
+      if (sc === 'game' && runtime.tab === 'quests' && runtime.selectedQuestId) {
+        quickAutoAssignQuest(runtime.selectedQuestId);
+      } else if (sc === 'game' && runtime.tab === 'overview') {
+        advanceMonth();
+      }
+    }
+
+    function handleActionBack() {
+      if (!$('modal-help').classList.contains('hidden')) { $('modal-help').classList.add('hidden'); return; }
+      if (!$('modal-month').classList.contains('hidden')) { $('modal-month').classList.add('hidden'); return; }
+      if (!$('new-guild-panel').classList.contains('hidden')) { $('new-guild-panel').classList.add('hidden'); return; }
+      if (!$('modal-tournament').classList.contains('hidden') && !$('btn-trny-close').classList.contains('hidden')) {
+        $('btn-trny-close').click();
+        return;
+      }
+      const sc = currentScene();
+      if (sc === 'opening') { finishOpening(); return; }
+      if (sc === 'slots') { showScene('scene-title'); return; }
+      if (sc === 'title' || sc === 'game') { window.location.href = '../'; }
+    }
+
+    // --- Global Keyboard Shortcuts ---
     document.addEventListener('keydown', (e) => {
       if (e.key === 'F1') { e.preventDefault(); window.location.href = '../?screen=help'; return; }
       if (e.key === 'F2') { e.preventDefault(); window.location.href = '../?screen=chat'; return; }
@@ -1478,7 +1607,8 @@
       if (e.key === 'F4') { e.preventDefault(); window.location.href = '../?screen=settings'; return; }
       if (e.key === 'F5') { e.preventDefault(); window.location.href = '../?screen=games'; return; }
 
-      if (!$('scene-opening').classList.contains('hidden')) {
+      const sc = currentScene();
+      if (sc === 'opening') {
         if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
           e.preventDefault();
           finishOpening();
@@ -1487,16 +1617,163 @@
       }
 
       const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName);
-      if (inInput) return;
+      if (inInput) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          handleActionBack();
+        }
+        return;
+      }
 
-      if (e.key === 'v' || e.key === 'V') {
-        applyTheme(runtime.theme === 'pc98' ? 'modern' : 'pc98');
-      } else if (e.key === 'Escape') {
-        if (!$('modal-month').classList.contains('hidden')) { $('modal-month').classList.add('hidden'); return; }
-        e.preventDefault();
-        window.location.href = '../';
+      if (e.key === '?') { e.preventDefault(); openHelpToggle(); return; }
+      if (e.key === 'v' || e.key === 'V') { applyTheme(runtime.theme === 'pc98' ? 'modern' : 'pc98'); return; }
+      if (e.key === 'Escape') { e.preventDefault(); handleActionBack(); return; }
+
+      // Active modals
+      if (!$('modal-tournament').classList.contains('hidden')) {
+        if (e.key === 's' || e.key === 'S') { e.preventDefault(); $('btn-trny-speed').click(); }
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleActionConfirm(); }
+        return;
+      }
+      if (!$('modal-month').classList.contains('hidden') || !$('modal-ending').classList.contains('hidden') || !$('modal-help').classList.contains('hidden')) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleActionConfirm(); }
+        return;
+      }
+
+      if (sc === 'title') {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('btn-title-start').click(); }
+        return;
+      }
+
+      if (sc === 'slots') {
+        if (e.key === 'ArrowLeft' || e.key === 'h' || e.key === '1') { e.preventDefault(); slotCursor = 1; highlightSlotCursor(); }
+        else if (e.key === 'ArrowRight' || e.key === 'l' || e.key === '2') { e.preventDefault(); slotCursor = 2; highlightSlotCursor(); }
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleActionConfirm(); }
+        else if (e.key === 'd' || e.key === 'D' || e.key === 'Delete') { e.preventDefault(); deleteCloudSlot(slotCursor); }
+        else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); loadCloudSlots(); }
+        return;
+      }
+
+      if (sc === 'game') {
+        if (e.key >= '1' && e.key <= '6') {
+          e.preventDefault();
+          runtime.tab = TAB_ORDER[Number(e.key) - 1];
+          renderGame();
+        } else if (e.key === 'Tab') {
+          e.preventDefault();
+          cycleTab(e.shiftKey ? -1 : 1);
+        } else if (e.key === 'ArrowRight' || e.key === 'l' || e.key === 'ArrowDown' || e.key === 'j') {
+          e.preventDefault();
+          moveGameSelection(1);
+        } else if (e.key === 'ArrowLeft' || e.key === 'h' || e.key === 'ArrowUp' || e.key === 'k') {
+          e.preventDefault();
+          moveGameSelection(-1);
+        } else if (e.key === 'n' || e.key === 'N') {
+          e.preventDefault();
+          advanceMonth();
+        } else if ((e.key === ' ' || e.key === 'a' || e.key === 'A') && runtime.tab === 'quests' && runtime.selectedQuestId) {
+          e.preventDefault();
+          quickAutoAssignQuest(runtime.selectedQuestId);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          handleActionConfirm();
+        } else if (runtime.tab === 'members' && runtime.selectedMemberId) {
+          const m = runtime.state && runtime.state.members.find((x) => x.id === runtime.selectedMemberId);
+          if (!m) return;
+          if (e.key === 'm' || e.key === 'M') { e.preventDefault(); memberAction(m.id, 'interview'); }
+          else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); memberAction(m.id, 'rest'); }
+          else if (e.key === 'u' || e.key === 'U') {
+            e.preventDefault();
+            memberAction(m.id, m.contract === 'FULL_TIME' ? 'raise' : 'convert');
+          }
+        }
       }
     });
+
+    // --- Web Gamepad API Support ---
+    const padPrev = {};
+    let lastStickMove = 0;
+
+    function updatePadBadge() {
+      const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+      $('hud-pad').classList.toggle('hidden', pads.length === 0);
+    }
+    window.addEventListener('gamepadconnected', (e) => {
+      updatePadBadge();
+      showToast(`🎮 コントローラー接続: ${e.gamepad.id.slice(0, 28)}`);
+    });
+    window.addEventListener('gamepaddisconnected', () => {
+      updatePadBadge();
+      showToast('🎮 コントローラー切断');
+    });
+
+    function pollGamepad() {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const gp = pads && Array.from(pads).find(Boolean);
+      if (gp) {
+        const now = performance.now();
+        const pressed = (idx) => {
+          const isDown = !!(gp.buttons[idx] && gp.buttons[idx].pressed);
+          const wasDown = !!padPrev[idx];
+          padPrev[idx] = isDown;
+          return isDown && !wasDown;
+        };
+
+        const sc = currentScene();
+        // A (0): Confirm / Enter
+        if (pressed(0)) handleActionConfirm();
+        // B (1): Back / Escape
+        if (pressed(1)) handleActionBack();
+        // X (2): Context action (auto-assign / interview / speed / theme)
+        if (pressed(2)) {
+          if (!$('modal-tournament').classList.contains('hidden')) $('btn-trny-speed').click();
+          else if (sc === 'game' && runtime.tab === 'quests' && runtime.selectedQuestId) quickAutoAssignQuest(runtime.selectedQuestId);
+          else if (sc === 'game' && runtime.tab === 'members' && runtime.selectedMemberId) memberAction(runtime.selectedMemberId, 'interview');
+          else applyTheme(runtime.theme === 'pc98' ? 'modern' : 'pc98');
+        }
+        // Y (3): Next Month (game) / Delete slot (slots)
+        if (pressed(3)) {
+          if (sc === 'game' && !$('modal-tournament').classList.contains('hidden')) $('btn-trny-skip').click();
+          else if (sc === 'game') advanceMonth();
+          else if (sc === 'slots') deleteCloudSlot(slotCursor);
+        }
+        // LB (4) / RB (5): Tab switching
+        if (pressed(4) && sc === 'game') cycleTab(-1);
+        if (pressed(5) && sc === 'game') cycleTab(1);
+        // Select (8): Help
+        if (pressed(8)) openHelpToggle();
+        // Start (9): Next Month / Skip / Confirm
+        if (pressed(9)) {
+          if (sc === 'game' && $('modal-tournament').classList.contains('hidden') && $('modal-month').classList.contains('hidden')) advanceMonth();
+          else handleActionConfirm();
+        }
+        // D-Pad (12=Up, 13=Down, 14=Left, 15=Right)
+        if (pressed(12) || pressed(14)) {
+          if (sc === 'slots') { slotCursor = 1; highlightSlotCursor(); }
+          else if (sc === 'game') moveGameSelection(-1);
+        }
+        if (pressed(13) || pressed(15)) {
+          if (sc === 'slots') { slotCursor = 2; highlightSlotCursor(); }
+          else if (sc === 'game') moveGameSelection(1);
+        }
+        // Left stick debounce
+        const axX = gp.axes[0] || 0;
+        const axY = gp.axes[1] || 0;
+        if (now - lastStickMove > 220) {
+          if (axX < -0.6 || axY < -0.6) {
+            lastStickMove = now;
+            if (sc === 'slots') { slotCursor = 1; highlightSlotCursor(); }
+            else if (sc === 'game') moveGameSelection(-1);
+          } else if (axX > 0.6 || axY > 0.6) {
+            lastStickMove = now;
+            if (sc === 'slots') { slotCursor = 2; highlightSlotCursor(); }
+            else if (sc === 'game') moveGameSelection(1);
+          }
+        }
+      }
+      requestAnimationFrame(pollGamepad);
+    }
+    requestAnimationFrame(pollGamepad);
   }
 
   function init() {

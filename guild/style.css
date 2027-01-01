@@ -856,4 +856,40 @@ body.theme-pc98 .btn.primary.strong { background: #ffff00; color: #000; border-c
   .fkey-bar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .fkey { height: 24px; font-size: 10px; }
   .div-grid, .trny-bars { grid-template-columns: 1fr; }
+  .help-cols { grid-template-columns: 1fr; }
 }
+
+/* Keyboard & Gamepad focus highlight */
+.kb-focus {
+  outline: 2px solid var(--gold) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(210, 153, 34, 0.22), 0 0 18px rgba(210, 153, 34, 0.28);
+}
+
+/* 3-way Controls Help Grid */
+.help-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.help-box {
+  background: rgba(12, 15, 22, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 11px;
+  line-height: 1.65;
+}
+.help-box h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--gold);
+}
+.help-box ul {
+  margin: 0;
+  padding-left: 14px;
+}
+.help-box b {
+  color: var(--blue);
+}
+
