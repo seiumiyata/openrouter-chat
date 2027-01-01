@@ -282,6 +282,22 @@ export default {
       }
     }
 
+    // --- GUILD-98 Online Auto-Save API (2 slots in Cloudflare D1) ---
+    if (url.pathname === "/api/guild/saves" || url.pathname.startsWith("/api/guild/saves/")) {
+      if (!env.TASKS_DB) {
+        return jsonResponse({ error: "TASKS_DB D1 binding is not configured" }, 500, cors);
+      }
+      try {
+        return await handleGuildApi(request, env.TASKS_DB, url, cors);
+      } catch (err) {
+        return jsonResponse(
+          { error: String((err && err.message) || err || "Guild API error") },
+          500,
+          cors
+        );
+      }
+    }
+
     const apiKey = (env.OPENROUTER_API_KEY || "").trim();
     if (!apiKey) {
       return jsonResponse(
@@ -1371,4 +1387,94 @@ async function handleLarkApi(request, env, url, cors) {
   return jsonResponse({ error: "Not found" }, 404, cors);
 }
 
+async function handleGuildApi(request, db, url, cors) {
+  const pathname = url.pathname;
+  const method = request.method;
 
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS guild_saves (
+        slot INTEGER PRIMARY KEY CHECK (slot IN (1, 2)),
+        guild_name TEXT NOT NULL DEFAULT '',
+        year INTEGER NOT NULL DEFAULT 1,
+        month INTEGER NOT NULL DEFAULT 1,
+        cash INTEGER NOT NULL DEFAULT 0,
+        rank INTEGER NOT NULL DEFAULT 12,
+        data TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`
+    )
+    .run();
+
+  if (pathname === "/api/guild/saves" && method === "GET") {
+    const res = await db
+      .prepare("SELECT slot, guild_name, year, month, cash, rank, data, updated_at FROM guild_saves ORDER BY slot ASC")
+      .all();
+    const slots = { 1: null, 2: null };
+    for (const row of res.results || []) {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(row.data);
+      } catch {
+        parsed = null;
+      }
+      slots[row.slot] = {
+        slot: row.slot,
+        guild_name: row.guild_name,
+        year: row.year,
+        month: row.month,
+        cash: row.cash,
+        rank: row.rank,
+        data: parsed,
+        updated_at: row.updated_at,
+      };
+    }
+    return jsonResponse({ slots }, 200, cors);
+  }
+
+  const m = pathname.match(/^\/api\/guild\/saves\/(1|2)$/);
+  if (m) {
+    const slot = Number(m[1]);
+    if (method === "PUT") {
+      const body = await request.json();
+      if (!body || typeof body.data !== "object" || body.data === null) {
+        return jsonResponse({ error: "Invalid save payload" }, 400, cors);
+      }
+      const dataStr = JSON.stringify(body.data);
+      if (dataStr.length > 900_000) {
+        return jsonResponse({ error: "Save data too large" }, 413, cors);
+      }
+      const guildName = String(body.guild_name || "").slice(0, 60);
+      const year = Number.isFinite(Number(body.year)) ? Math.max(1, Math.floor(Number(body.year))) : 1;
+      const month = Number.isFinite(Number(body.month)) ? Math.min(12, Math.max(1, Math.floor(Number(body.month)))) : 1;
+      const cash = Number.isFinite(Number(body.cash)) ? Math.round(Number(body.cash)) : 0;
+      const rank = Number.isFinite(Number(body.rank)) ? Math.max(1, Math.floor(Number(body.rank))) : 12;
+      const nowIso = new Date().toISOString();
+
+      await db
+        .prepare(
+          `INSERT INTO guild_saves (slot, guild_name, year, month, cash, rank, data, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+           ON CONFLICT(slot) DO UPDATE SET
+             guild_name = excluded.guild_name,
+             year = excluded.year,
+             month = excluded.month,
+             cash = excluded.cash,
+             rank = excluded.rank,
+             data = excluded.data,
+             updated_at = excluded.updated_at`
+        )
+        .bind(slot, guildName, year, month, cash, rank, dataStr, nowIso)
+        .run();
+
+      return jsonResponse({ ok: true, slot, updated_at: nowIso }, 200, cors);
+    }
+
+    if (method === "DELETE") {
+      await db.prepare("DELETE FROM guild_saves WHERE slot = ?1").bind(slot).run();
+      return jsonResponse({ ok: true, slot }, 200, cors);
+    }
+  }
+
+  return jsonResponse({ error: "Not found" }, 404, cors);
+}

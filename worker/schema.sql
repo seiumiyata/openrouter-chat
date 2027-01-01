@@ -37,3 +37,13 @@ CREATE TABLE IF NOT EXISTS calendar_events (
 CREATE INDEX IF NOT EXISTS idx_calendar_start ON calendar_events(start_at);
 CREATE INDEX IF NOT EXISTS idx_calendar_lark_id ON calendar_events(lark_event_id);
 
+CREATE TABLE IF NOT EXISTS guild_saves (
+  slot INTEGER PRIMARY KEY CHECK (slot IN (1, 2)),
+  guild_name TEXT NOT NULL DEFAULT '',
+  year INTEGER NOT NULL DEFAULT 1,
+  month INTEGER NOT NULL DEFAULT 1,
+  cash INTEGER NOT NULL DEFAULT 0,
+  rank INTEGER NOT NULL DEFAULT 12,
+  data TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

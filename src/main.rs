@@ -73,7 +73,7 @@ mod app {
     const MENU_ITEMS: &[(&str, &str, ScreenId)] = &[
         ("1. AI CHAT", "OpenRouter LLM 対話ターミナル", ScreenId::Chat),
         ("2. BBS", "草の根掲示板 (住人50人 / AI自動投稿)", ScreenId::Bbs),
-        ("3. GAMES", "ゲーム広場 (全6作プレイ可)", ScreenId::Games),
+        ("3. GAMES", "ゲーム広場 (全7作プレイ可)", ScreenId::Games),
         ("4. SETUP / MODELS", "Proxy・APIキー・モデル設定", ScreenId::Settings),
     ];
 
@@ -1268,7 +1268,7 @@ mod app {
         buf.put_str(
             3,
             4,
-            "遊ぶゲームを選択してください (↑/↓/1-6/ENTER):",
+            "遊ぶゲームを選択してください (↑/↓/1-7/ENTER):",
             Color::Yellow,
             Color::Black,
         );
@@ -1279,7 +1279,8 @@ mod app {
             ("3. ACTION-98", "POE2風ダークARPG (スクロール対応)", "[PLAYABLE]"),
             ("4. EXILE-98", "PoE2風ハクスラARPG (探索/ジェム/樹)", "[PLAYABLE]"),
             ("5. SUDOKU-98", "9x9 クラシック数独 (メモ/ヒント付)", "[PLAYABLE]"),
-            ("6. WIZ-98", "一人称3D迷宮RPG (ウィザードリィ風)", "[NEW!]"),
+            ("6. WIZ-98", "一人称3D迷宮RPG (ウィザードリィ風)", "[PLAYABLE]"),
+            ("7. GUILD-98", "ギルド経営シム (5年/多種目大会/D1)", "[NEW!]"),
         ];
         for (i, (name, desc, badge)) in entries.iter().enumerate() {
             let row = 5 + i * 2;
@@ -1299,16 +1300,9 @@ mod app {
         }
 
         buf.put_str(
-            18,
-            4,
-            "1-3: ローグ/ARPG  |  4: EXILE-98  |  5: 数独  |  6: WIZ-98 (B1F-B10F)",
-            Color::White,
-            Color::Black,
-        );
-        buf.put_str(
             19,
             4,
-            "操作: ↑/↓ または数字キー 1-6 / ENTER で起動 / ESC でメインメニュー",
+            "操作: ↑/↓ または数字キー 1-7 / ENTER で起動 / ESC でメインメニュー",
             Color::DimWhite,
             Color::Black,
         );
@@ -3250,13 +3244,13 @@ mod app {
                     "ArrowUp" | "k" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        st.game_menu_idx = if st.game_menu_idx == 0 { 5 } else { st.game_menu_idx - 1 };
+                        st.game_menu_idx = if st.game_menu_idx == 0 { 6 } else { st.game_menu_idx - 1 };
                         render(&st);
                     }
                     "ArrowDown" | "j" | "Tab" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
-                        st.game_menu_idx = (st.game_menu_idx + 1) % 6;
+                        st.game_menu_idx = (st.game_menu_idx + 1) % 7;
                         render(&st);
                     }
                     "1" => {
@@ -3307,6 +3301,11 @@ mod app {
                         st.set_status("WIZ-98 | ↑W:前進 ←→AD:旋回 ↓S:反転 T:街 C:休憩 >:階段 戦闘1-6 罠1-3", Color::Cyan);
                         render(&st);
                     }
+                    "7" => {
+                        ev.prevent_default();
+                        state.borrow_mut().game_menu_idx = 6;
+                        let _ = js_sys::eval("window.location.href='./guild/'");
+                    }
                     "Enter" => {
                         ev.prevent_default();
                         let mut st = state.borrow_mut();
@@ -3331,9 +3330,13 @@ mod app {
                                 st.game_mode = GameMode::Sudoku98;
                                 st.set_status("SUDOKU-98 | 矢印/hjkl:移動  1-9:入力  0/BS:消去  M:メモ  H:ヒント  D:難易度  N:新規", Color::Green);
                             }
-                            _ => {
+                            5 => {
                                 st.game_mode = GameMode::Wiz98;
                                 st.set_status("WIZ-98 | ↑W:前進 ←→AD:旋回 ↓S:反転 T:街 C:休憩 >:階段 戦闘1-6 罠1-3", Color::Cyan);
+                            }
+                            _ => {
+                                let _ = js_sys::eval("window.location.href='./guild/'");
+                                return;
                             }
                         }
                         render(&st);

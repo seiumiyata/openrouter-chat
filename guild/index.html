@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0F1115" />
+  <title>GUILD-98 — ギルド経営シミュレーション</title>
+  <link rel="icon" href="../icons/icon-192.png" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body class="theme-modern">
+  <!-- Cloud Login Overlay (shown only when token is missing & user wants online sync) -->
+  <div id="login-overlay" class="overlay hidden" role="dialog" aria-modal="true">
+    <form id="login-form" class="modal-card">
+      <h2>☁ オンラインセーブ認証</h2>
+      <p class="muted">GUILD-98 のセーブデータ（2スロット・オートセーブ）は Cloudflare D1 に自動保管されます。TASK-98 / CAL-98 と同じパスコードを入力してください。</p>
+      <input id="login-token" type="password" autocomplete="current-password" placeholder="パスコードを入力..." required />
+      <div id="login-error" class="error-text hidden"></div>
+      <div class="modal-actions">
+        <button type="submit" class="btn primary">接続する</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- 1. Cinematic Opening Scene -->
+  <section id="scene-opening" class="scene scene-opening" role="button" tabindex="0" aria-label="オープニングをスキップ">
+    <div class="op-particles" id="op-particles"></div>
+    <div class="op-content">
+      <div class="op-eyebrow">CHRONICLE OF GUILD MANAGEMENT</div>
+      <h1 class="op-logo">GUILD<span>-98</span></h1>
+      <p class="op-copy">剣と魔導だけでは、組織は守れない。<br />財務・人材・忠誠、すべてを賭けた5年間の記録。</p>
+      <div class="op-skip">クリック / ENTER でスキップ</div>
+    </div>
+  </section>
+
+  <!-- 2. Title Screen -->
+  <section id="scene-title" class="scene scene-title hidden">
+    <div class="title-bg" style="background-image:url('./assets/kv_title.webp')"></div>
+    <div class="title-vignette"></div>
+    <div class="title-content">
+      <div class="title-badge">5-YEAR CAMPAIGN + ENDLESS · ONLINE AUTO-SAVE</div>
+      <h1 class="title-logo">GUILD<span>-98</span></h1>
+      <p class="title-sub">月次制・財務人材経営シミュレーション ＋ 多種目ギルド大会</p>
+      <div class="title-actions">
+        <button id="btn-title-start" type="button" class="btn-hero">PLAY / セーブ選択</button>
+        <button id="btn-title-back" type="button" class="btn ghost">← PC-98 メニューへ</button>
+      </div>
+      <div class="title-foot">
+        <span>ロストあり（保険・慰謝料対応）</span>
+        <span>・</span>
+        <span>年2回大会（武闘 / 踏破 / 魔導 / 商談）</span>
+        <span>・</span>
+        <span>オンライン2スロット自動保存</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Save Slot Select Screen (2 online D1 slots, auto-save only) -->
+  <section id="scene-slots" class="scene scene-slots hidden">
+    <div class="title-bg dimmed" style="background-image:url('./assets/kv_title.webp')"></div>
+    <div class="title-vignette"></div>
+    <div class="slots-container">
+      <header class="slots-header">
+        <div>
+          <div class="op-eyebrow">CLOUD AUTO-SAVE · 2 SLOTS</div>
+          <h2>セーブデータ選択</h2>
+        </div>
+        <div class="slots-header-actions">
+          <span id="slots-cloud-badge" class="sync-badge">D1接続確認中...</span>
+          <button id="btn-slots-refresh" type="button" class="btn small ghost">↻ 再読込</button>
+          <button id="btn-slots-back" type="button" class="btn small ghost">← タイトル</button>
+        </div>
+      </header>
+      <div id="slots-grid" class="slots-grid"></div>
+      <div id="new-guild-panel" class="new-guild-panel hidden">
+        <h3>新規ギルド設立（Slot <span id="new-guild-slot">1</span>）</h3>
+        <div class="new-guild-row">
+          <input id="new-guild-name" type="text" maxlength="20" placeholder="ギルド名を入力（例：蒼月の商剣会）" />
+          <button id="btn-new-guild-start" type="button" class="btn primary">このギルドで始める ▶</button>
+          <button id="btn-new-guild-cancel" type="button" class="btn ghost">キャンセル</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Cinematic Transition Eyecatch -->
+  <div id="scene-transition" class="transition-curtain hidden" aria-hidden="true">
+    <div class="tr-inner">
+      <div id="tr-eyebrow" class="tr-eyebrow"></div>
+      <div id="tr-title" class="tr-title"></div>
+      <div id="tr-sub" class="tr-sub"></div>
+    </div>
+  </div>
+
+  <!-- 4. Main Game Screen -->
+  <div id="scene-game" class="app-shell hidden">
+    <header class="topbar">
+      <div class="tb-left">
+        <span class="brand">GUILD-98</span>
+        <span id="hud-date" class="hud-pill accent">Y1 M1</span>
+        <span id="hud-econ" class="hud-pill">景気: 平常</span>
+        <span id="hud-rank" class="hud-pill gold">ランク 12位</span>
+      </div>
+      <div class="tb-center">
+        <div class="hud-stat">
+          <span class="hud-label">現金</span>
+          <span id="hud-cash" class="hud-val mono">¥1,500,000</span>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-label">月次CF予測</span>
+          <span id="hud-cf" class="hud-val mono">+0</span>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-label">借入</span>
+          <span id="hud-debt" class="hud-val mono">¥0</span>
+        </div>
+      </div>
+      <div class="tb-right">
+        <span id="hud-save-badge" class="sync-badge online" title="Cloudflare D1 オートセーブ">☁ AUTO</span>
+        <button id="btn-theme" type="button" class="btn small ghost" title="テーマ切替 (v)">STD</button>
+        <button id="btn-next-month" type="button" class="btn primary strong">次の月へ ▶</button>
+      </div>
+    </header>
+
+    <div class="game-body">
+      <div id="stage-bg" class="stage-bg" style="background-image:url('./assets/bg_office.webp')"></div>
+      <div class="stage-shade"></div>
+
+      <!-- Left Navigation -->
+      <nav class="left-nav" aria-label="ギルドメニュー">
+        <button class="nav-btn active" data-tab="overview"><span class="nav-ico">⌂</span>概要</button>
+        <button class="nav-btn" data-tab="quests"><span class="nav-ico">✦</span>案件 <span id="nav-quest-badge" class="nav-badge">0</span></button>
+        <button class="nav-btn" data-tab="members"><span class="nav-ico">☻</span>人材</button>
+        <button class="nav-btn" data-tab="tournament"><span class="nav-ico">♛</span>編成・大会</button>
+        <button class="nav-btn" data-tab="finance"><span class="nav-ico">¥</span>財務・設備</button>
+        <button class="nav-btn" data-tab="ach"><span class="nav-ico">★</span>実績・ログ</button>
+        <div class="nav-spacer"></div>
+        <button id="btn-to-title" type="button" class="nav-btn muted-nav"><span class="nav-ico">←</span>タイトルへ</button>
+      </nav>
+
+      <!-- Center Content -->
+      <main id="main-stage" class="main-stage"></main>
+
+      <!-- Right Inspector -->
+      <aside id="inspector" class="inspector"></aside>
+    </div>
+
+    <!-- Persistent PC-98 Function Key Bar -->
+    <nav class="fkey-bar" aria-label="ファンクションキー">
+      <a class="fkey" href="../?screen=help"><span class="fk-num">F1</span>HELP</a>
+      <a class="fkey" href="../?screen=chat"><span class="fk-num">F2</span>CHAT</a>
+      <a class="fkey" href="../?screen=bbs"><span class="fk-num">F3</span>BBS</a>
+      <a class="fkey" href="../?screen=settings"><span class="fk-num">F4</span>SETUP</a>
+      <a class="fkey active" href="./"><span class="fk-num">F5</span>GUILD</a>
+      <a class="fkey" href="../tasks/"><span class="fk-num">5</span>TASK</a>
+      <a class="fkey" href="../calendar/"><span class="fk-num">6</span>CAL</a>
+      <a class="fkey" href="../"><span class="fk-num">ESC</span>MENU</a>
+    </nav>
+  </div>
+
+  <!-- Tournament Stage Modal -->
+  <div id="modal-tournament" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card xwide tourney-card">
+      <div class="tourney-bg" style="background-image:url('./assets/bg_arena.webp')"></div>
+      <div class="tourney-body">
+        <div class="tourney-head">
+          <div>
+            <div id="trny-eyebrow" class="op-eyebrow">TOURNAMENT</div>
+            <h2 id="trny-title">夏季杯</h2>
+          </div>
+          <div class="tourney-controls">
+            <button id="btn-trny-speed" type="button" class="btn small ghost">速度: 1x</button>
+            <button id="btn-trny-skip" type="button" class="btn small ghost">結果へスキップ</button>
+          </div>
+        </div>
+        <div id="trny-bars" class="trny-bars"></div>
+        <div id="trny-log" class="trny-log mono"></div>
+        <div id="trny-result" class="trny-result hidden"></div>
+        <div class="modal-actions">
+          <button id="btn-trny-close" type="button" class="btn primary hidden">閉じる</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Month Summary / Event Modal -->
+  <div id="modal-month" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <h2 id="month-modal-title">月次決算レポート</h2>
+      <div id="month-modal-body" class="month-report"></div>
+      <div class="modal-actions">
+        <button id="btn-month-close" type="button" class="btn primary">次月へ進む</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Year 5 Ending / Game Over Modal -->
+  <div id="modal-ending" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card xwide ending-card">
+      <div id="ending-bg" class="ending-bg" style="background-image:url('./assets/kv_ending.webp')"></div>
+      <div class="ending-body">
+        <div id="ending-eyebrow" class="op-eyebrow">5-YEAR EVALUATION</div>
+        <h2 id="ending-title">エンディング</h2>
+        <div id="ending-rank-badge" class="ending-rank">S</div>
+        <div id="ending-summary" class="ending-summary"></div>
+        <div class="modal-actions">
+          <button id="btn-ending-continue" type="button" class="btn primary strong">6年目以降を継続する</button>
+          <button id="btn-ending-title" type="button" class="btn ghost">タイトルへ戻る</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

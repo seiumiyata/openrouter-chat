@@ -32,11 +32,12 @@ jobs:
       - name: Build WASM bundle
         run: trunk build --release --public-url /openrouter-chat/
 
-      - name: Copy TASK-98 & CAL-98 PWAs into dist
+      - name: Copy TASK-98, CAL-98 & GUILD-98 into dist
         run: |
-          mkdir -p ./dist/tasks ./dist/calendar
+          mkdir -p ./dist/tasks ./dist/calendar ./dist/guild
           cp -r ./tasks/* ./dist/tasks/
           cp -r ./calendar/* ./dist/calendar/
+          cp -r ./guild/* ./dist/guild/
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
