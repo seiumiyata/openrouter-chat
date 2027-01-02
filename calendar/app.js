@@ -727,7 +727,8 @@
             method: 'POST',
             body: JSON.stringify(payload),
           });
-          const content = (((data || {}).choices || [])[0] || {}).message?.content || '';
+          const msg = (((data || {}).choices || [])[0] || {}).message;
+          const content = (msg && msg.content) || '';
           return extractJsonBlock(content);
         } catch (err) {
           lastErr = err;

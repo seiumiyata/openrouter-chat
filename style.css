@@ -267,6 +267,7 @@ body {
     gap: 8px;
     width: min(100vw - 12px, 440px);
     flex: 1;
+    max-height: calc(100vh - calc(var(--cell-h) * 25) - 24px);
     max-height: calc(100dvh - calc(var(--cell-h) * 25) - 24px);
     justify-content: space-evenly;
     padding: 8px;

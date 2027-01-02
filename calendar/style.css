@@ -27,6 +27,7 @@ html, body {
 .hidden { display: none !important; }
 
 .app-shell {
+  min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -318,6 +319,7 @@ html, body {
 .modal-card {
   width: 100%;
   max-width: 420px;
+  max-height: 90vh;
   max-height: 90dvh;
   overflow-y: auto;
   background: var(--surface);
