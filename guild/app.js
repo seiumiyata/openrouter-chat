@@ -666,7 +666,7 @@
       quests: './assets/bg_market.webp',
       members: './assets/bg_office.webp',
       master: './assets/bg_master_hall.webp',
-      org: './assets/bg_office.webp',
+      org: phase.id >= 3 ? './assets/bg_master_hall.webp' : './assets/bg_office.webp',
       tournament: './assets/bg_arena.webp',
       finance: './assets/bg_market.webp',
       ach: './assets/bg_office.webp',
@@ -902,8 +902,48 @@
         </div>`
       : `<div class="panel"><h3><span>稟議・決裁ボックス</span><span class="pill ok">未決裁なし</span></h3><div class="muted" style="font-size:12px">現在、経営判断を待つ稟議はありません。月を進めるとコンプライアンス・幹部人事・大型投資などの稟議が上がります。</div></div>`;
 
+    const acquired = s.acquiredRivals || [];
+    const councilBlock = phase.id >= 3
+      ? `<div class="panel" style="border-color:rgba(210,153,34,0.65);background:linear-gradient(135deg,rgba(48,36,14,0.72),rgba(18,22,32,0.92))">
+          <h3><span>♛ 評議会・戦略予算（Phase 3 専用）</span><span class="pill srank">総長特権 解放中</span></h3>
+          <div class="div-grid">
+            ${D.COUNCIL_BUDGETS.map(
+              (b) => `
+              <div class="div-card ${(s.councilBudget || 'austerity') === b.id ? 'active' : ''}" data-pick-budget="${b.id}">
+                <div class="div-card-title">${esc(b.name)} <span class="mono muted">${b.cost ? `${yen(b.cost)}/月` : '¥0'}</span></div>
+                <div class="div-card-desc">${esc(b.desc)}</div>
+              </div>`
+            ).join('')}
+          </div>
+        </div>
+        <div class="panel" style="border-color:rgba(88,166,255,0.45)">
+          <h3><span>🏛 ライバルギルド買収・M&A（傘下 ${acquired.length}/${s.rivals.length}社）</span><span class="muted">買収すると毎月配当を獲得</span></h3>
+          <div class="mgr-grid">
+            ${s.rivals
+              .slice()
+              .sort((a, b) => b.rank - a.rank)
+              .map((r) => {
+                const owned = acquired.includes(r.id);
+                const cost = E.getRivalBuyoutCost(r);
+                const divAmt = Math.round((120000 + r.power * 3800) / 10000) * 10000;
+                return `
+                  <div class="mgr-card" style="${owned ? 'border-color:var(--gold);opacity:0.88' : ''}">
+                    <div class="mgr-head">
+                      <span>${r.rank}位 ${esc(r.name)}</span>
+                      <span class="pill ${owned ? 'ok' : r.specialty}">${owned ? '傘下済' : D.STAT_LABELS[r.specialty] || r.specialty}</span>
+                    </div>
+                    <div class="muted" style="font-size:10px">戦力 ${r.power} / 配当 +${yen(divAmt)}/月</div>
+                    <button class="btn small ${owned ? 'ghost' : 'primary'}" ${owned ? 'disabled' : ''} data-buyout-rival="${r.id}">${owned ? '吸収合併済' : `買収 ${yen(cost)}`}</button>
+                  </div>`;
+              })
+              .join('')}
+          </div>
+        </div>`
+      : `<div class="panel"><h3><span>♛ 評議会モード（Phase 3 / 15名で解放）</span><span class="pill warn">あと ${Math.max(0, 15 - E.aliveMembers(s).length)}名</span></h3><div class="muted" style="font-size:12px">在籍15名に到達すると「評議会」が開かれ、<b>部門戦略予算（緊縮〜総力戦）</b>と<b>ライバルギルドの買収・傘下化（M&A）</b>が解放されます。</div></div>`;
+
     return `
       ${ringiBlock}
+      ${councilBlock}
       <div class="panel">
         <h3><span>組織フェイズ: Phase ${phase.id} — ${esc(phase.name)}</span><span class="pill ok">在籍 ${E.aliveMembers(s).length}/28名</span></h3>
         <div class="muted" style="font-size:12px">${esc(phase.desc)}</div>
@@ -1042,6 +1082,30 @@
               <button class="btn small primary" ${lv >= f.maxLv ? 'disabled' : ''} data-upgrade="${f.id}">${lv >= f.maxLv ? 'MAX' : `増築 ${yen(cost)}`}</button>
             </div>`;
         }).join('')}
+      </div>
+      <div class="panel">
+        <h3><span>大型投資・資本事業（${(s.projects || []).length}/${D.CAPITAL_PROJECTS.length}）</span><span class="muted">余剰資金の戦略投資・永続強化</span></h3>
+        <div class="mgr-grid">
+          ${D.CAPITAL_PROJECTS.map((p) => {
+            const owned = (s.projects || []).includes(p.id);
+            return `
+              <div class="mgr-card" style="${owned ? 'border-color:var(--gold);background:rgba(210,153,34,0.10)' : ''}">
+                <div class="mgr-head">
+                  <span>${p.icon} ${esc(p.name)}</span>
+                  <span class="pill ${owned ? 'ok' : 'srank'}">${owned ? '完了' : yen(p.cost)}</span>
+                </div>
+                <div class="muted" style="font-size:10px">${esc(p.desc)}</div>
+                <button class="btn small ${owned ? 'ghost' : 'primary'}" ${owned ? 'disabled' : ''} data-buy-project="${p.id}">${owned ? '稼働中' : `投資する (${yen(p.cost)})`}</button>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>
+      <div class="panel">
+        <h3><span>随時施策（キャッシュ活用）</span><span class="muted">${s.prBoostMonths > 0 ? `PRブースト残り ${s.prBoostMonths}ヶ月 (+15%)` : 'いつでも実行可'}</span></h3>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <button class="btn primary" data-bonus-payout="1">💰 全社員ボーナス支給 (¥500k / 忠誠+14・疲労-20)</button>
+          <button class="btn primary" data-pr-campaign="1">📣 王都PRキャンペーン (¥1,000k / 評判+10・報酬+15%)</button>
+        </div>
       </div>`;
   }
 
@@ -1274,6 +1338,52 @@
       if (rp) { repay(Number(rp.dataset.repay)); return; }
       const up = e.target.closest('[data-upgrade]');
       if (up) { upgradeFacility(up.dataset.upgrade); return; }
+      const bg = e.target.closest('[data-pick-budget]');
+      if (bg && runtime.state) {
+        runtime.state.councilBudget = bg.dataset.pickBudget;
+        const b = D.COUNCIL_BUDGETS.find((x) => x.id === bg.dataset.pickBudget);
+        if (SFX) SFX.click();
+        showToast(`戦略予算を「${b ? b.name : ''}」に変更しました`);
+        scheduleAutoSave(true);
+        renderGame();
+        return;
+      }
+      const proj = e.target.closest('[data-buy-project]');
+      if (proj && runtime.state) {
+        const res = E.buyCapitalProject(runtime.state, proj.dataset.buyProject);
+        showToast(res.msg);
+        if (res.ok && SFX) SFX[res.lvUp ? 'levelup' : 'critical']();
+        scheduleAutoSave(true);
+        renderGame();
+        return;
+      }
+      const bo = e.target.closest('[data-buyout-rival]');
+      if (bo && runtime.state) {
+        const res = E.buyoutRivalGuild(runtime.state, bo.dataset.buyoutRival);
+        showToast(res.msg);
+        if (res.ok && SFX) SFX.critical();
+        scheduleAutoSave(true);
+        renderGame();
+        return;
+      }
+      const bon = e.target.closest('[data-bonus-payout]');
+      if (bon && runtime.state) {
+        const res = E.runBonusPayout(runtime.state);
+        showToast(res.msg);
+        if (res.ok && SFX) SFX.success();
+        scheduleAutoSave(true);
+        renderGame();
+        return;
+      }
+      const pr = e.target.closest('[data-pr-campaign]');
+      if (pr && runtime.state) {
+        const res = E.runPRCampaign(runtime.state);
+        showToast(res.msg);
+        if (res.ok && SFX) SFX.success();
+        scheduleAutoSave(true);
+        renderGame();
+        return;
+      }
     });
 
     $('main-stage').addEventListener('change', (e) => {

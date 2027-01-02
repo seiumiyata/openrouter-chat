@@ -223,6 +223,24 @@
     { id: 'lounge', name: '休養室', desc: '毎月の疲労回復↑・離職連鎖を抑制', maxLv: 5, baseCost: 260000, costStep: 210000, upkeepPerLv: 15000 },
   ];
 
+  // Late-game Strategic Capital Projects (¥2M -> ¥12M)
+  const CAPITAL_PROJECTS = [
+    { id: 'branch_port', icon: '⚓', name: '港湾支部・交易拠点', cost: 2000000, income: 180000, desc: '毎月 +¥180,000 安定収益 / 交渉報酬 +8%' },
+    { id: 'intel_guild', icon: '👁', name: '王立情報網・秘密監査局', cost: 2800000, income: 60000, desc: '監査力 +25% / 隠れ難度・偽依頼を常時検知' },
+    { id: 'magic_foundry', icon: '⚒', name: '魔導工房・装備量産炉', cost: 3200000, income: 120000, desc: '毎月 +¥120,000 / 殉職率-25% / 大成功+10%' },
+    { id: 'guild_tower', icon: '🏰', name: '王都本部タワー建設', cost: 4500000, income: 260000, desc: '毎月 +¥260,000 / 評判+15 / 全部門成功率+5%' },
+    { id: 'academy', icon: '📚', name: '専属アカデミー・育成院', cost: 5500000, income: 140000, desc: '毎月 +¥140,000 / 成長+40% / マスターEXP+25%' },
+    { id: 'royal_charter', icon: '👑', name: '王室勅許状（特権取得）', cost: 12000000, income: 600000, desc: '毎月 +¥600,000 / 全案件報酬+20% / 最高権威' },
+  ];
+
+  // Phase 3 Exclusive: Council Strategic Budget Allocation
+  const COUNCIL_BUDGETS = [
+    { id: 'austerity', name: '緊縮予算', cost: 0, chanceBonus: 0, critBonus: 0, growthMult: 1.0, healBonus: 0, desc: '追加支出なし（固定費のみ）' },
+    { id: 'standard', name: '標準予算', cost: 300000, chanceBonus: 5, critBonus: 4, growthMult: 1.15, healBonus: 2, desc: '成功率+5% / 大成功+4% / 成長+15%' },
+    { id: 'aggressive', name: '積極投資', cost: 800000, chanceBonus: 10, critBonus: 12, growthMult: 1.35, healBonus: 4, desc: '成功率+10% / 大成功+12% / 成長+35%' },
+    { id: 'total', name: '総力戦予算', cost: 1500000, chanceBonus: 15, critBonus: 22, growthMult: 1.60, healBonus: 7, desc: '成功率+15% / 大成功+22% / 成長+60% / 疲労回復↑' },
+  ];
+
   const RIVAL_GUILDS = [
     { id: 'g_01', name: '鉄鎖の傭兵団', rank: 1, power: 82, style: 'AGGRESSIVE', specialty: 'combat' },
     { id: 'g_02', name: '銀星魔導院', rank: 2, power: 78, style: 'FOCUS', specialty: 'magic' },
@@ -469,6 +487,8 @@
     DIVISIONS,
     TACTICS,
     FACILITIES,
+    CAPITAL_PROJECTS,
+    COUNCIL_BUDGETS,
     RIVAL_GUILDS,
     QUEST_TEMPLATES,
     STARTER_MEMBERS,

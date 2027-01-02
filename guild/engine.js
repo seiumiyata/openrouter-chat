@@ -483,6 +483,10 @@
       seenBriefings: [],
       master: { level: 1, exp: 0, nextExp: 100, sp: 1, skills: [] },
       relics: [],
+      projects: [],
+      councilBudget: 'austerity',
+      prBoostMonths: 0,
+      acquiredRivals: [],
       combo: 0,
       usedNames: [ADVISOR_NAME],
       usedPortraits: [],
@@ -523,6 +527,10 @@
     if (!Array.isArray(s.seenBriefings)) s.seenBriefings = [];
     if (!s.master) s.master = { level: 1, exp: 0, nextExp: 100, sp: 1, skills: [] };
     if (!Array.isArray(s.relics)) s.relics = [];
+    if (!Array.isArray(s.projects)) s.projects = [];
+    if (!s.councilBudget) s.councilBudget = 'austerity';
+    if (!s.prBoostMonths) s.prBoostMonths = 0;
+    if (!Array.isArray(s.acquiredRivals)) s.acquiredRivals = [];
     if (s.combo == null) s.combo = 0;
     if (!s.finance.passiveIncome) s.finance.passiveIncome = 0;
     if (!s.stats.liesCaught) s.stats.liesCaught = 0;
@@ -552,6 +560,81 @@
     if (s.logs.length > 80) s.logs.length = 80;
   }
 
+  function hasProject(s, id) {
+    return !!(s && Array.isArray(s.projects) && s.projects.includes(id));
+  }
+
+  function getBudgetObj(s) {
+    const phase = getCompanyPhase(s).id;
+    if (phase < 3) return D.COUNCIL_BUDGETS[0];
+    return D.COUNCIL_BUDGETS.find((b) => b.id === s.councilBudget) || D.COUNCIL_BUDGETS[0];
+  }
+
+  function buyCapitalProject(s, id) {
+    const proj = D.CAPITAL_PROJECTS.find((p) => p.id === id);
+    if (!proj) return { ok: false, msg: '案件が見つかりません' };
+    if (!Array.isArray(s.projects)) s.projects = [];
+    if (s.projects.includes(id)) return { ok: false, msg: 'すでに建設・取得済みです' };
+    if (s.finance.cash < proj.cost) return { ok: false, msg: `資金不足（必要 ¥${proj.cost.toLocaleString('ja-JP')}）` };
+    s.finance.cash -= proj.cost;
+    s.projects.push(id);
+    if (proj.income > 0) s.finance.passiveIncome = (s.finance.passiveIncome || 0) + proj.income;
+    if (id === 'guild_tower') s.guild.reputation = clamp(s.guild.reputation + 15, 0, 100);
+    if (id === 'royal_charter') s.guild.rank = clamp(s.guild.rank - 2, 1, 12);
+    const lvUp = gainMasterExp(s, 90);
+    addLog(s, `${proj.icon} 大型投資「${proj.name}」を実行！（-¥${proj.cost.toLocaleString('ja-JP')} / 安定収益 +¥${proj.income.toLocaleString('ja-JP')}/月）`);
+    checkAchievements(s);
+    return { ok: true, lvUp, msg: `${proj.icon}「${proj.name}」が完成しました！` };
+  }
+
+  function runBonusPayout(s) {
+    const cost = 500000;
+    if (s.finance.cash < cost) return { ok: false, msg: `資金不足（必要 ¥${cost.toLocaleString('ja-JP')}）` };
+    s.finance.cash -= cost;
+    for (const m of activeMembers(s)) {
+      m.hidden.loyalty = clamp(m.hidden.loyalty + 14, 0, 100);
+      m.hidden.stress = clamp(m.hidden.stress - 20, 0, 100);
+    }
+    const lvUp = gainMasterExp(s, 35);
+    addLog(s, `💰 全社員ボーナス支給（-¥500,000）→ 全員 忠誠+14・疲労-20`);
+    return { ok: true, lvUp, msg: '全社員へ特別賞与を支給しました！（忠誠+14 / 疲労-20）' };
+  }
+
+  function runPRCampaign(s) {
+    const cost = 1000000;
+    if (s.finance.cash < cost) return { ok: false, msg: `資金不足（必要 ¥${cost.toLocaleString('ja-JP')}）` };
+    s.finance.cash -= cost;
+    s.guild.reputation = clamp(s.guild.reputation + 10, 0, 100);
+    s.prBoostMonths = Math.max(s.prBoostMonths || 0, 2);
+    const lvUp = gainMasterExp(s, 35);
+    addLog(s, `📣 王都PRキャンペーン実施（-¥1,000,000）→ 評判+10・2ヶ月間 案件報酬+15%`);
+    return { ok: true, lvUp, msg: 'PRキャンペーン開始！（評判+10 / 2ヶ月間 報酬+15%）' };
+  }
+
+  function getRivalBuyoutCost(r) {
+    return Math.round(((r.power * 160000) + (13 - r.rank) * 350000) / 100000) * 100000;
+  }
+
+  function buyoutRivalGuild(s, rivalId) {
+    if (getCompanyPhase(s).id < 3) {
+      return { ok: false, msg: 'ライバルギルド買収（M&A）は Phase 3（15名以上）で解放されます' };
+    }
+    if (!Array.isArray(s.acquiredRivals)) s.acquiredRivals = [];
+    if (s.acquiredRivals.includes(rivalId)) return { ok: false, msg: 'すでに傘下ギルドです' };
+    const r = (s.rivals || []).find((x) => x.id === rivalId);
+    if (!r) return { ok: false, msg: '対象ギルドが見つかりません' };
+    const cost = getRivalBuyoutCost(r);
+    if (s.finance.cash < cost) return { ok: false, msg: `資金不足（買収資金 ¥${cost.toLocaleString('ja-JP')}）` };
+    const dividend = Math.round((120000 + r.power * 3800) / 10000) * 10000;
+    s.finance.cash -= cost;
+    s.acquiredRivals.push(rivalId);
+    s.finance.passiveIncome = (s.finance.passiveIncome || 0) + dividend;
+    s.guild.reputation = clamp(s.guild.reputation + 8, 0, 100);
+    const lvUp = gainMasterExp(s, 120);
+    addLog(s, `🏛 【M&A成立】「${r.name}」を買収・傘下化！（-¥${cost.toLocaleString('ja-JP')} / 配当 +¥${dividend.toLocaleString('ja-JP')}/月）`);
+    return { ok: true, lvUp, cost, dividend, msg: `「${r.name}」を買収しました！（毎月 +¥${dividend.toLocaleString('ja-JP')}）` };
+  }
+
   function monthlyFixedCost(s) {
     const polMult = s.execPolicy === 'PROFIT' ? 0.88 : 1.0;
     const salaries = Math.round(
@@ -564,8 +647,9 @@
     );
     const phase = getCompanyPhase(s).id;
     const overhead = phase === 3 ? 240000 : phase === 2 ? 90000 : 0;
+    const budget = getBudgetObj(s).cost || 0;
     const interest = Math.round(s.finance.debt * s.finance.interestRate);
-    return { salaries, upkeep, overhead, interest, total: salaries + upkeep + overhead + interest };
+    return { salaries, upkeep, overhead, budget, interest, total: salaries + upkeep + overhead + budget + interest };
   }
 
   function hasSkill(s, id) {
@@ -641,7 +725,8 @@
     const lt = mgr ? getLeadershipTier(mgr.leadership) : { bonusPct: 0, canCritBoost: false };
     const synergyPer = hasSkill(s, 'cmd_2') ? 21 : 13;
     const synergy = (team.length - 1) * synergyPer;
-    const skillBonus = hasSkill(s, 'org_4') ? 6 : 0;
+    const bObj = getBudgetObj(s);
+    const skillBonus = (hasSkill(s, 'org_4') ? 6 : 0) + (hasProject(s, 'guild_tower') ? 5 : 0) + (bObj.chanceBonus || 0);
     const relicBonus = q.type === 'combat' && hasRelic(s, 'rel_iron_banner') ? 7 : 0;
     const mgrBonus = lt.bonusPct + (mgr ? Math.round((mgr.leadership - 50) * 0.12) : 0);
     const statAvg = team.reduce((acc, m) => acc + m.stats[q.type] * 0.8 + ((m.stats.combat + m.stats.explore + m.stats.magic + m.stats.negotiate) / 4) * 0.24, 0) / team.length;
@@ -650,10 +735,10 @@
     const gatePenalty = missingGate ? 18 : 0;
     const teamScore = statAvg + synergy;
     const chance = clamp(Math.round(62 + (teamScore - diff) * 1.38 + mgrBonus + skillBonus + relicBonus - stressPenalty - gatePenalty), 10, 97);
-    const hasClairvoyance = hasSkill(s, 'org_2');
+    const hasClairvoyance = hasSkill(s, 'org_2') || hasProject(s, 'intel_guild');
     const hiddenWarning = hasClairvoyance && (q.isFake || q.diffTrue > q.diffShown);
     const critBase = chance >= 70 ? 18 : chance >= 50 ? 28 : 8;
-    const critChance = clamp(critBase + (hasSkill(s, 'cmd_4') ? 20 : 0) + (lt.canCritBoost ? 10 : 0) + (team.some((m) => m.stats.magic >= 70) ? 8 : 0), 5, 65);
+    const critChance = clamp(critBase + (hasSkill(s, 'cmd_4') ? 20 : 0) + (hasProject(s, 'magic_foundry') ? 10 : 0) + (bObj.critBonus || 0) + (lt.canCritBoost ? 10 : 0) + (team.some((m) => m.stats.magic >= 70) ? 8 : 0), 5, 75);
 
     const breakdown = [
       { label: `${D.STAT_LABELS[q.type]}力平均`, val: `${Math.round(statAvg)}` },
@@ -672,7 +757,7 @@
   function calcAuditPower(s) {
     const bestNego = activeMembers(s).reduce((mx, m) => Math.max(mx, m.stats.negotiate), 20);
     const polBonus = s.execPolicy === 'QUALITY' ? 20 : s.execPolicy === 'GROWTH' ? -8 : 0;
-    const skillBonus = hasSkill(s, 'org_3') ? 25 : 0;
+    const skillBonus = (hasSkill(s, 'org_3') ? 25 : 0) + (hasProject(s, 'intel_guild') ? 25 : 0);
     const relicBonus = hasRelic(s, 'rel_truth_mirror') ? 12 : 0;
     return clamp(22 + (s.facilities.audit || 1) * 14 + bestNego * 0.4 + polBonus + skillBonus + relicBonus, 18, 98);
   }
@@ -825,7 +910,9 @@
       const ok = rand(1, 100, rng) <= est.chance;
 
       for (const m of team) {
-        const gainBase = s.facilities.training * 0.75 + (m.age < 30 ? 1.5 : m.age < 40 ? 0.8 : 0.2);
+        const bObj = getBudgetObj(s);
+        const acadMult = hasProject(s, 'academy') ? 1.4 : 1.0;
+        const gainBase = (s.facilities.training * 0.75 + (m.age < 30 ? 1.5 : m.age < 40 ? 0.8 : 0.2)) * acadMult * (bObj.growthMult || 1.0);
         m.stats[q.type] = clamp(Math.round(m.stats[q.type] + (ok ? gainBase : gainBase * 0.45)), 1, 99);
         const polStress = s.execPolicy === 'GROWTH' ? 5 : s.execPolicy === 'QUALITY' ? -3 : 0;
         m.hidden.stress = clamp(m.hidden.stress + (ok ? rand(6, 13, rng) : rand(14, 24, rng)) + polStress, 0, 100);
@@ -847,9 +934,9 @@
 
         const comboStep = hasSkill(s, 'fin_4') ? 0.05 : 0.03;
         const comboMult = 1.0 + Math.min(0.35, (s.combo - 1) * comboStep);
-        const finMult = hasSkill(s, 'fin_4') ? 1.25 : 1.0;
+        const finMult = (hasSkill(s, 'fin_4') ? 1.25 : 1.0) * (hasProject(s, 'royal_charter') ? 1.20 : 1.0) * (s.prBoostMonths > 0 ? 1.15 : 1.0);
         const critMult = isCrit ? (hasSkill(s, 'cmd_4') ? 1.65 : 1.45) : 1.0;
-        const relMult = q.type === 'negotiate' && hasRelic(s, 'rel_dragon_seal') ? 1.18 : 1.0;
+        const relMult = (q.type === 'negotiate' && hasRelic(s, 'rel_dragon_seal') ? 1.18 : 1.0) * (q.type === 'negotiate' && hasProject(s, 'branch_port') ? 1.08 : 1.0);
 
         let pay = Math.round(q.reward * comboMult * finMult * critMult * relMult);
         const flCount = team.filter((m) => m.contract === 'FREELANCE').length;
@@ -927,7 +1014,7 @@
         s.guild.reputation = clamp(s.guild.reputation - 3, 0, 100);
         const victim = pick(team, rng);
         const hasMageGuard = team.some((m) => m.stats.magic >= 65);
-        const deathMult = (hasSkill(s, 'cmd_3') ? 0.5 : 1.0) * (hasMageGuard ? 0.72 : 1.0);
+        const deathMult = (hasSkill(s, 'cmd_3') ? 0.5 : 1.0) * (hasProject(s, 'magic_foundry') ? 0.75 : 1.0) * (hasMageGuard ? 0.72 : 1.0);
         const deathRisk = (q.diffTrue >= 68 && victim.hidden.stress >= 58 ? 0.12 : 0.03) * deathMult;
         if (rng() < deathRisk) {
           victim.status = 'DEAD';
@@ -973,7 +1060,7 @@
           pushLine(`${m.name} が負傷から復帰した！`, 'ok');
         }
       } else if (m.status === 'ACTIVE') {
-        const heal = 5 + (s.facilities.lounge || 1) * 3 + (hasSkill(s, 'cmd_1') ? 5 : 0) + (hasRelic(s, 'rel_saint_lamp') ? 5 : 0);
+        const heal = 5 + (s.facilities.lounge || 1) * 3 + (hasSkill(s, 'cmd_1') ? 5 : 0) + (hasRelic(s, 'rel_saint_lamp') ? 5 : 0) + (getBudgetObj(s).healBonus || 0);
         m.hidden.stress = clamp(m.hidden.stress - heal, 0, 100);
         if (m.hidden.loyalty < 34 && m.hidden.ambition > 65 && rng() < 0.14 && activeMembers(s).length > 2) {
           m.status = 'QUIT';
@@ -986,8 +1073,11 @@
       }
     }
 
+    if (s.prBoostMonths > 0) s.prBoostMonths -= 1;
+
     // 4.5 Guild Master EXP & Level Up
     if (profit > 0) monthExp += 18;
+    if (hasProject(s, 'academy')) monthExp = Math.round(monthExp * 1.25);
     const leveledUp = gainMasterExp(s, monthExp);
     pushLine(`マスターEXP +${monthExp}${leveledUp ? ` → ★ Lv.${s.master.level} 昇格（SP +1）！` : ''}`, leveledUp ? 'crit' : 'ok');
 
@@ -1193,16 +1283,16 @@
 
     if (trigger === 'phase3') {
       return {
-        tag: 'フェイズ移行 · PHASE 3',
-        title: '「役員会・CEO期」— 大手ギルドへの昇格です！',
+        tag: 'フェイズ移行 · PHASE 3 評議会解放',
+        title: '「評議会・総長体制」へ昇格！ 新コマンドが解放されました',
         tone: 'ok',
-        message: `在籍 ${alive.length}名。組織は自律的に回る規模になりました。間接管理費は月¥240,000に増えますが、その分、代表は現場作業から離れ、経営方針・幹部人事・稟議決裁に集中すべき局面です。`,
+        message: `在籍 ${alive.length}名に到達！ ここからが本当の総長経営です。「組織・決裁」タブが【評議会モード】に切り替わり、ライバル買収（M&A）と部門戦略予算が解放されました。`,
         tips: [
-          '【経営方針】「均衡 / 拡大成長 / 利益重視 / 品質・統制」の選択が、売上・固定費・疲労・監査力すべてを左右します。',
-          '【稟議決裁】不祥事公表・エース独立・M&A投資などの重い決断が頻繁に上がります。倫理観と財務のバランスを取ってください。',
-          '【目標】5年次決算（12月）で高ランクと称号を目指しましょう。6年目以降の継続経営も可能です。',
+          '【M&A買収】余剰資金で他ギルドを買収・傘下化できます（毎月配当＋INDUSTRY制覇）。',
+          '【戦略予算】緊縮〜総力戦（月¥1.5M）を切り替えて、全部門の成功率・大成功率・成長を一括ブースト。',
+          '【大型投資】「財務・設備」に ¥2M〜¥12M の資本事業（港湾支部・魔導工房・王都タワー・王室勅許状）を用意しています。',
         ],
-        ctaLabel: '「組織・決裁」を開く',
+        ctaLabel: '「評議会・組織」を開く',
         ctaTab: 'org',
       };
     }
@@ -1309,6 +1399,13 @@
     unlockMasterSkill,
     getMemberQuote,
     estimateQuestChance,
+    hasProject,
+    getBudgetObj,
+    buyCapitalProject,
+    runBonusPayout,
+    runPRCampaign,
+    getRivalBuyoutCost,
+    buyoutRivalGuild,
     createNewGameState,
     migrateState,
     makeMember,
