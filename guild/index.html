@@ -101,6 +101,7 @@
         <span id="hud-phase" class="hud-pill">P1: 創業期</span>
         <span id="hud-econ" class="hud-pill">景気: 平常</span>
         <span id="hud-rank" class="hud-pill gold">ランク 12位</span>
+        <span id="hud-combo" class="hud-pill combo hidden">🔥 2連勝</span>
       </div>
       <div class="tb-center">
         <div class="hud-stat">
@@ -119,6 +120,7 @@
       <div class="tb-right">
         <span id="hud-pad" class="sync-badge hidden" title="コントローラー接続中">🎮 PAD</span>
         <span id="hud-save-badge" class="sync-badge online" title="Cloudflare D1 オートセーブ">☁ AUTO</span>
+        <button id="btn-sfx" type="button" class="btn small ghost" title="効果音 ON/OFF">🔊</button>
         <button id="btn-advisor" type="button" class="btn small ghost" title="首席参謀セシリアに相談 (G)">参謀</button>
         <button id="btn-help" type="button" class="btn small ghost" title="操作ガイド (?)">?</button>
         <button id="btn-theme" type="button" class="btn small ghost" title="テーマ切替 (v)">STD</button>
@@ -135,10 +137,11 @@
         <button class="nav-btn active" data-tab="overview"><span class="nav-ico">⌂</span>概要</button>
         <button class="nav-btn" data-tab="quests"><span class="nav-ico">✦</span>案件 <span id="nav-quest-badge" class="nav-badge">0</span></button>
         <button class="nav-btn" data-tab="members"><span class="nav-ico">☻</span>人材</button>
+        <button class="nav-btn" data-tab="master"><span class="nav-ico">♛</span>マスター <span id="nav-sp-badge" class="nav-badge sp hidden">SP</span></button>
         <button class="nav-btn" data-tab="org"><span class="nav-ico">◈</span>組織・決裁 <span id="nav-ringi-badge" class="nav-badge alert hidden">!</span></button>
-        <button class="nav-btn" data-tab="tournament"><span class="nav-ico">♛</span>編成・大会</button>
+        <button class="nav-btn" data-tab="tournament"><span class="nav-ico">⚔</span>編成・大会</button>
         <button class="nav-btn" data-tab="finance"><span class="nav-ico">¥</span>財務・設備</button>
-        <button class="nav-btn" data-tab="ach"><span class="nav-ico">★</span>実績・ログ</button>
+        <button class="nav-btn" data-tab="ach"><span class="nav-ico">★</span>戦利品・実績</button>
         <div class="nav-spacer"></div>
         <button id="btn-to-title" type="button" class="nav-btn muted-nav"><span class="nav-ico">←</span>タイトルへ</button>
       </nav>
@@ -263,7 +266,7 @@
         <div class="help-box">
           <h3>⌨ キーボード</h3>
           <ul>
-            <li><b>1〜7 / Tab</b>: タブ切替</li>
+            <li><b>1〜8 / Tab</b>: タブ切替</li>
             <li><b>↑↓←→ / hjkl</b>: カーソル移動</li>
             <li><b>Space / A</b>: 案件へ自動配置</li>
             <li><b>M / R / U</b>: 面談 / 休養 / 昇給・登用</li>
@@ -302,6 +305,7 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+  <script src="./audio.js"></script>
   <script src="./data.js"></script>
   <script src="./engine.js"></script>
   <script src="./app.js"></script>

@@ -1058,4 +1058,194 @@ body.theme-pc98 .btn.primary.strong { background: #ffff00; color: #000; border-c
   .advisor-banner { flex-wrap: wrap; }
 }
 
+/* GUILD-98 v3: Commercial Juice, Town Scene, Win-Rate Meter, Skill Tree & Relics */
+.hud-pill.combo {
+  border-color: #f4d275;
+  background: linear-gradient(90deg, rgba(210, 153, 34, 0.35), rgba(248, 81, 73, 0.28));
+  color: #ffe89e;
+  font-weight: 800;
+  animation: comboPulse 1.8s ease-in-out infinite;
+}
+@keyframes comboPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(244, 210, 117, 0.35); }
+  50% { box-shadow: 0 0 12px 2px rgba(244, 210, 117, 0.55); }
+}
+.nav-badge.sp {
+  background: linear-gradient(90deg, #f4d275, #ff9d42);
+  color: #161006;
+}
+
+/* Town Atmosphere Banner */
+.town-banner {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  min-height: 92px;
+  display: flex;
+  align-items: flex-end;
+  padding: 12px 14px;
+}
+.town-banner-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  filter: brightness(0.62);
+}
+.town-banner-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(10, 13, 20, 0.90), rgba(10, 13, 20, 0.38));
+}
+.town-banner-text { position: relative; z-index: 2; max-width: 680px; }
+.town-banner-k { font-size: 10px; font-weight: 800; color: var(--gold); letter-spacing: 0.08em; }
+.town-banner-p { font-size: 12px; color: #e6ecf5; margin-top: 3px; line-height: 1.5; }
+
+/* Real-time Win-Rate Meter */
+.chance-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(10, 13, 20, 0.78);
+  border: 1px solid var(--border);
+}
+.chance-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 800;
+  margin-bottom: 4px;
+}
+.chance-val { font-size: 16px; }
+.chance-val.hi { color: #7ee787; }
+.chance-val.mid { color: #f4d275; }
+.chance-val.lo { color: #ff8e88; }
+.chance-track { height: 8px; border-radius: 999px; background: #0c0f15; overflow: hidden; border: 1px solid #262c3a; }
+.chance-fill { height: 100%; border-radius: 999px; transition: width .28s ease; }
+.chance-fill.hi { background: linear-gradient(90deg, #2ea043, #7ee787); }
+.chance-fill.mid { background: linear-gradient(90deg, #b88214, #f4d275); }
+.chance-fill.lo { background: linear-gradient(90deg, #b62324, #ff8e88); }
+.chance-break {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 5px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+/* Member Flavor Box */
+.flavor-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(12, 16, 24, 0.72);
+  border-left: 3px solid var(--gold);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.flavor-quote { color: #f1e3b8; font-style: italic; margin-bottom: 3px; }
+.flavor-meta { color: var(--muted); font-size: 10px; }
+
+/* Master Skill Tree */
+.master-hero {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(210, 153, 34, 0.45);
+  padding: 14px 16px;
+}
+.master-hero-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  opacity: 0.34;
+}
+.master-hero-in { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.skill-branches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.skill-col {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.skill-col-head { font-size: 12px; font-weight: 800; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.skill-node {
+  position: relative;
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(12, 15, 22, 0.85);
+  color: #cbd5e1;
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.skill-node:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--gold); }
+.skill-node.unlocked {
+  border-color: var(--gold);
+  background: linear-gradient(135deg, rgba(210, 153, 34, 0.24), rgba(20, 26, 38, 0.92));
+  color: #fff;
+  box-shadow: 0 0 12px rgba(210, 153, 34, 0.25);
+}
+.skill-node.ready { border-color: rgba(88, 166, 255, 0.72); }
+.skill-node.locked { opacity: 0.45; cursor: not-allowed; }
+.skill-node-t { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 800; }
+.skill-node-d { font-size: 10px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+
+/* Month Report Card Reveal & CriticalFX */
+.month-fx-banner {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  border: 1px solid var(--gold);
+  background: #141821;
+}
+.month-fx-banner img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.48;
+  pointer-events: none;
+}
+.month-fx-banner-in { position: relative; z-index: 2; font-weight: 800; font-size: 14px; color: #ffe89e; text-shadow: 0 2px 8px rgba(0,0,0,0.85); }
+.mr-line {
+  padding: 6px 9px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  border-left: 3px solid var(--border);
+  background: rgba(12, 15, 22, 0.72);
+  font-size: 12px;
+  opacity: 0;
+  transform: translateY(8px);
+  animation: cardReveal .28s ease forwards;
+}
+.mr-line.ok { border-left-color: var(--green); }
+.mr-line.bad { border-left-color: var(--red); background: rgba(66, 22, 22, 0.36); }
+.mr-line.warn { border-left-color: var(--gold); }
+.mr-line.crit {
+  border-left-color: #ffe08a;
+  background: linear-gradient(90deg, rgba(210, 153, 34, 0.28), rgba(20, 24, 34, 0.85));
+  color: #fff3c4;
+  font-weight: 800;
+}
+@keyframes cardReveal {
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 900px) {
+  .skill-branches { grid-template-columns: 1fr; }
+}
+
 

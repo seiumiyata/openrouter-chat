@@ -184,6 +184,12 @@
       98
     );
 
+    const flavor = {
+      origin: pick(D.ORIGINS, rng),
+      epithet: pick(D.EPITHETS, rng),
+      secret: pick(D.SECRETS, rng),
+    };
+
     return {
       id: `m_${idNum}`,
       name,
@@ -199,6 +205,7 @@
       interviewBias: bias,
       hidden,
       leadership,
+      flavor,
       revealed: template ? 1 : 0, // 0=rough, 1=narrow, 2=exact
       probation: template ? 0 : 2, // months left before real stats stabilize
       status: 'ACTIVE', // ACTIVE | INJURED | DEAD | QUIT
@@ -474,6 +481,9 @@
       pendingRingi: null,
       lastPhase: 1,
       seenBriefings: [],
+      master: { level: 1, exp: 0, nextExp: 100, sp: 1, skills: [] },
+      relics: [],
+      combo: 0,
       usedNames: [ADVISOR_NAME],
       usedPortraits: [],
       nextMemberSeq: 10,
@@ -485,6 +495,7 @@
       stats: {
         questsCleared: 0,
         sQuestCleared: 0,
+        critCount: 0,
         fraudCaught: 0,
         liesCaught: 0,
         ringiResolved: 0,
@@ -495,7 +506,7 @@
         convertedFT: 0,
         blackMonths: 0,
       },
-      logs: [`${guildName || '蒼月の商剣会'} が設立された！ 創業期（〜6名）から部門制、そして役員会を目指そう。`],
+      logs: [`${guildName || '蒼月の商剣会'} が設立された！ 創業期（〜6名）から幹部制、そして評議会を目指そう。`],
     };
     s.members = D.STARTER_MEMBERS.map((tpl, i) => makeMember(s, tpl, i + 1, 'FULL_TIME', rng));
     s.quests = genMonthlyQuests(s, rng);
@@ -510,16 +521,27 @@
     if (s.pendingRingi === undefined) s.pendingRingi = null;
     if (!s.lastPhase) s.lastPhase = getCompanyPhase(s).id;
     if (!Array.isArray(s.seenBriefings)) s.seenBriefings = [];
+    if (!s.master) s.master = { level: 1, exp: 0, nextExp: 100, sp: 1, skills: [] };
+    if (!Array.isArray(s.relics)) s.relics = [];
+    if (s.combo == null) s.combo = 0;
     if (!s.finance.passiveIncome) s.finance.passiveIncome = 0;
     if (!s.stats.liesCaught) s.stats.liesCaught = 0;
     if (!s.stats.ringiResolved) s.stats.ringiResolved = 0;
     if (!s.stats.honestPR) s.stats.honestPR = 0;
+    if (!s.stats.critCount) s.stats.critCount = 0;
     for (const m of s.members || []) {
       const pObj = D.PORTRAITS.find((p) => p.id === m.portrait) || D.PORTRAITS[0];
       if (!m.gender) m.gender = pObj.gender;
       if (!m.dept) m.dept = pObj.specialty;
       if (m.leadership == null) m.leadership = clamp(Math.round(m.stats.negotiate * 0.5 + m.age * 0.7), 25, 92);
       if (m.probation == null) m.probation = 0;
+      if (!m.flavor) {
+        m.flavor = {
+          origin: pick(D.ORIGINS),
+          epithet: pick(D.EPITHETS),
+          secret: pick(D.SECRETS),
+        };
+      }
     }
     ensureUsedLists(s);
     return s;
@@ -546,10 +568,113 @@
     return { salaries, upkeep, overhead, interest, total: salaries + upkeep + overhead + interest };
   }
 
+  function hasSkill(s, id) {
+    return !!(s && s.master && Array.isArray(s.master.skills) && s.master.skills.includes(id));
+  }
+
+  function hasRelic(s, id) {
+    return !!(s && Array.isArray(s.relics) && s.relics.includes(id));
+  }
+
+  function getLeadershipTier(val) {
+    const v = Number(val) || 0;
+    if (v >= 85) return { tier: 3, label: '名将', maxDelegate: 3, bonusPct: 18, canAppoint: true, canCritBoost: true };
+    if (v >= 70) return { tier: 2, label: '練達', maxDelegate: 2, bonusPct: 10, canAppoint: true, canCritBoost: false };
+    if (v >= 50) return { tier: 1, label: '合格', maxDelegate: 1, bonusPct: 0, canAppoint: true, canCritBoost: false };
+    return { tier: 0, label: '不可', maxDelegate: 0, bonusPct: 0, canAppoint: false, canCritBoost: false };
+  }
+
+  function gainMasterExp(s, amount) {
+    if (!s.master) s.master = { level: 1, exp: 0, nextExp: 100, sp: 1, skills: [] };
+    s.master.exp += Math.round(amount);
+    let leveledUp = false;
+    while (s.master.exp >= s.master.nextExp) {
+      s.master.exp -= s.master.nextExp;
+      s.master.level += 1;
+      s.master.sp += 1;
+      s.master.nextExp = Math.round(100 + (s.master.level - 1) * 45);
+      leveledUp = true;
+      addLog(s, `⭐ ギルドマスター Lv.${s.master.level} に昇格！ スキルポイント +1`);
+    }
+    return leveledUp;
+  }
+
+  function unlockMasterSkill(s, skillId) {
+    if (!s.master) return { ok: false, msg: 'マスター情報なし' };
+    const sk = D.MASTER_SKILLS.find((x) => x.id === skillId);
+    if (!sk) return { ok: false, msg: 'スキルが見つかりません' };
+    if (s.master.skills.includes(skillId)) return { ok: false, msg: 'すでに習得済みです' };
+    if (sk.req && !s.master.skills.includes(sk.req)) {
+      const reqSk = D.MASTER_SKILLS.find((x) => x.id === sk.req);
+      return { ok: false, msg: `前提スキル「${reqSk ? reqSk.name : sk.req}」が必要です` };
+    }
+    if (s.master.sp < 1) return { ok: false, msg: 'スキルポイント（SP）が不足しています' };
+    s.master.sp -= 1;
+    s.master.skills.push(skillId);
+    addLog(s, `✨ マスタースキル習得: 「${sk.name}」`);
+    return { ok: true, msg: `「${sk.name}」を習得しました！`, skill: sk };
+  }
+
+  function getMemberQuote(s, m) {
+    if (!m) return '';
+    const isOfficer = DEPT_IDS.some((d) => s.managers && s.managers[d] === m.id);
+    const pool = m.hidden && m.hidden.stress >= 70
+      ? D.QUOTES.tired
+      : isOfficer
+      ? D.QUOTES.officer
+      : m.hidden && m.hidden.loyalty >= 75
+      ? D.QUOTES.loyal
+      : D.QUOTES.normal;
+    const idx = Math.abs(String(m.id).split('').reduce((a, c) => a + c.charCodeAt(0), 0)) % pool.length;
+    return pool[idx];
+  }
+
+  function estimateQuestChance(s, q, teamIds, useTrueDiff = false) {
+    const ids = Array.isArray(teamIds) ? teamIds : (q.assignedIds || []);
+    const team = ids.map((id) => s.members.find((m) => m.id === id)).filter(Boolean);
+    if (!team.length) {
+      return { chance: 0, base: 62, teamScore: 0, synergy: 0, mgrBonus: 0, stressPenalty: 0, skillBonus: 0, relicBonus: 0, critChance: 0, missingGate: false, hiddenWarning: false, breakdown: [] };
+    }
+    const diff = useTrueDiff ? q.diffTrue : q.diffShown;
+    const mgrId = s.managers && s.managers[q.type];
+    const mgr = mgrId ? s.members.find((m) => m.id === mgrId && m.status === 'ACTIVE') : null;
+    const lt = mgr ? getLeadershipTier(mgr.leadership) : { bonusPct: 0, canCritBoost: false };
+    const synergyPer = hasSkill(s, 'cmd_2') ? 21 : 13;
+    const synergy = (team.length - 1) * synergyPer;
+    const skillBonus = hasSkill(s, 'org_4') ? 6 : 0;
+    const relicBonus = q.type === 'combat' && hasRelic(s, 'rel_iron_banner') ? 7 : 0;
+    const mgrBonus = lt.bonusPct + (mgr ? Math.round((mgr.leadership - 50) * 0.12) : 0);
+    const statAvg = team.reduce((acc, m) => acc + m.stats[q.type] * 0.8 + ((m.stats.combat + m.stats.explore + m.stats.magic + m.stats.negotiate) / 4) * 0.24, 0) / team.length;
+    const stressPenalty = team.reduce((a, m) => a + (m.hidden.stress >= 80 ? 12 : m.hidden.stress >= 60 ? 5 : 0), 0);
+    const missingGate = q.isSRank && q.type === 'combat' && !team.some((m) => m.stats.combat >= 65);
+    const gatePenalty = missingGate ? 18 : 0;
+    const teamScore = statAvg + synergy;
+    const chance = clamp(Math.round(62 + (teamScore - diff) * 1.38 + mgrBonus + skillBonus + relicBonus - stressPenalty - gatePenalty), 10, 97);
+    const hasClairvoyance = hasSkill(s, 'org_2');
+    const hiddenWarning = hasClairvoyance && (q.isFake || q.diffTrue > q.diffShown);
+    const critBase = chance >= 70 ? 18 : chance >= 50 ? 28 : 8;
+    const critChance = clamp(critBase + (hasSkill(s, 'cmd_4') ? 20 : 0) + (lt.canCritBoost ? 10 : 0) + (team.some((m) => m.stats.magic >= 70) ? 8 : 0), 5, 65);
+
+    const breakdown = [
+      { label: `${D.STAT_LABELS[q.type]}力平均`, val: `${Math.round(statAvg)}` },
+      { label: '難度差補正', val: `${Math.round((statAvg - diff) * 1.38) >= 0 ? '+' : ''}${Math.round((statAvg - diff) * 1.38)}%` },
+    ];
+    if (synergy > 0) breakdown.push({ label: 'チーム連携', val: `+${Math.round(synergy * 1.38)}%` });
+    if (mgrBonus > 0) breakdown.push({ label: `${D.DEPT_TITLES[q.type]}統率`, val: `+${mgrBonus}%` });
+    if (skillBonus > 0) breakdown.push({ label: '宰相スキル', val: `+${skillBonus}%` });
+    if (relicBonus > 0) breakdown.push({ label: '戦利品効果', val: `+${relicBonus}%` });
+    if (stressPenalty > 0) breakdown.push({ label: '疲労ペナルティ', val: `-${stressPenalty}%` });
+    if (missingGate) breakdown.push({ label: 'S級武勇不足', val: '-18%' });
+
+    return { chance, base: 62, teamScore, synergy, mgrBonus, stressPenalty, skillBonus, relicBonus, critChance, missingGate, hiddenWarning, breakdown };
+  }
+
   function calcAuditPower(s) {
     const bestNego = activeMembers(s).reduce((mx, m) => Math.max(mx, m.stats.negotiate), 20);
     const polBonus = s.execPolicy === 'QUALITY' ? 20 : s.execPolicy === 'GROWTH' ? -8 : 0;
-    return clamp(22 + (s.facilities.audit || 1) * 14 + bestNego * 0.4 + polBonus, 18, 96);
+    const skillBonus = hasSkill(s, 'org_3') ? 25 : 0;
+    const relicBonus = hasRelic(s, 'rel_truth_mirror') ? 12 : 0;
+    return clamp(22 + (s.facilities.audit || 1) * 14 + bestNego * 0.4 + polBonus + skillBonus + relicBonus, 18, 98);
   }
 
   function forecastCashflow(s) {
@@ -564,25 +689,31 @@
     const assigned = s.quests
       .filter((q) => q.assignedIds.length > 0 && q.delay === 0)
       .reduce((a, q) => a + q.reward * 0.72, 0);
-    return Math.round(dueNow + (s.finance.passiveIncome || 0) + assigned + autoBonus - fc.total);
+    const relicPassive = hasRelic(s, 'rel_crown_coin') ? 80000 : 0;
+    return Math.round(dueNow + (s.finance.passiveIncome || 0) + relicPassive + assigned + autoBonus - fc.total);
   }
 
   function setManager(s, deptId, memberId) {
-    if (!DEPT_IDS.includes(deptId)) return;
+    if (!DEPT_IDS.includes(deptId)) return { ok: false, msg: '不明な部門です' };
     if (memberId === null) {
       s.managers[deptId] = null;
-      return;
+      return { ok: true, msg: '空席にしました' };
     }
     const m = s.members.find((x) => x.id === memberId && x.status === 'ACTIVE');
-    if (!m) return;
-    // Remove from other dept manager slot
+    if (!m) return { ok: false, msg: 'メンバーが見つかりません' };
+    const lt = getLeadershipTier(m.leadership);
+    if (!lt.canAppoint) {
+      return { ok: false, msg: `${m.name} は統率不足（${m.leadership}/50必要）のため任命できません` };
+    }
     for (const d of DEPT_IDS) {
       if (s.managers[d] === memberId) s.managers[d] = null;
     }
     s.managers[deptId] = memberId;
     m.dept = deptId;
-    addLog(s, `${m.name} を「${D.STAT_LABELS[deptId]}部長」に任命した！`);
+    const title = D.DEPT_TITLES[deptId] || `${D.STAT_LABELS[deptId]}長`;
+    addLog(s, `${m.name} を「${title}」（${lt.label} / 統率${m.leadership}）に任命した！`);
     checkAchievements(s);
+    return { ok: true, msg: `${m.name} を${title}に任命しました！` };
   }
 
   function checkAchievements(s) {
@@ -621,32 +752,48 @@
     const phase = getCompanyPhase(s).id;
     const auditPow = calcAuditPower(s);
 
-    // 0. Auto-delegate unassigned quests in Phase 2/3 when department manager is appointed
+    let hasCritical = false;
+    let droppedRelic = null;
+    let monthExp = 22;
+
+    // 0. Auto-delegate unassigned quests in Phase 2/3 when department officer is appointed
     if (phase >= 2) {
       const busy = new Set(s.quests.flatMap((q) => q.assignedIds));
       for (const q of s.quests) {
         if (q.assignedIds.length > 0) continue;
         const mgrId = s.managers[q.type];
         const mgr = mgrId ? s.members.find((m) => m.id === mgrId && m.status === 'ACTIVE') : null;
-        // Phase 3 autonomously runs even without manual manager assignment (via acting lead)
         if (!mgr && phase < 3) continue;
+        const lt = mgr ? getLeadershipTier(mgr.leadership) : { maxDelegate: 1 };
+        const delegateCap = Math.min(3, lt.maxDelegate + (hasSkill(s, 'org_4') ? 1 : 0));
         const pool = activeMembers(s)
           .filter((m) => !busy.has(m.id))
           .sort((a, b) => (b.dept === q.type ? 15 : 0) + b.stats[q.type] - ((a.dept === q.type ? 15 : 0) + a.stats[q.type]));
-        const take = pool.slice(0, phase === 3 ? 2 : 1);
+        const take = pool.slice(0, phase === 3 ? Math.max(2, delegateCap) : delegateCap);
         if (take.length) {
           q.assignedIds = take.map((m) => m.id);
-          q.delegatedByMgr = mgr ? mgr.name : '部門代行';
+          q.delegatedByMgr = mgr ? `${mgr.name}(${D.DEPT_TITLES[q.type]})` : '部門代行';
           for (const m of take) busy.add(m.id);
         }
       }
     }
 
-    // 1. Collect due receivables + passive income + routine guild counter revenue (scaled by active headcount)
+    // 1. Collect due receivables + passive income + relic + compound interest + routine counter revenue
     const dueNow = s.finance.receivables.filter((r) => r.dueYear === s.meta.year && r.dueMonth === s.meta.month);
     s.finance.receivables = s.finance.receivables.filter((r) => !(r.dueYear === s.meta.year && r.dueMonth === s.meta.month));
     let revenue = s.finance.passiveIncome || 0;
     if (revenue > 0) pushLine(`買収事業・安定収益 (+¥${revenue.toLocaleString('ja-JP')})`, 'ok');
+    if (hasRelic(s, 'rel_crown_coin')) {
+      revenue += 80000;
+      pushLine(`【戦利品】王家の金貨による利権収入 (+¥80,000)`, 'ok');
+    }
+    if (hasSkill(s, 'fin_3') && s.finance.cash > 0) {
+      const interestGain = Math.min(450000, Math.round(s.finance.cash * 0.02));
+      if (interestGain > 0) {
+        revenue += interestGain;
+        pushLine(`【複利の魔導】資金運用益 (+¥${interestGain.toLocaleString('ja-JP')})`, 'ok');
+      }
+    }
     const assignedSet = new Set(s.quests.flatMap((q) => q.assignedIds));
     const idleActives = activeMembers(s).filter((m) => !assignedSet.has(m.id));
     if (idleActives.length > 0) {
@@ -668,21 +815,14 @@
       pushLine(`売掛金回収: ${r.label} (+¥${r.amount.toLocaleString('ja-JP')})`, 'ok');
     }
 
-    // 2. Resolve assigned quests
+    // 2. Resolve assigned quests (using Single-Source-of-Truth estimateQuestChance)
     for (const q of s.quests) {
       if (!q.assignedIds.length) continue;
       const team = q.assignedIds.map((id) => s.members.find((m) => m.id === id)).filter(Boolean);
       if (!team.length) continue;
       const mgr = s.managers[q.type] ? s.members.find((m) => m.id === s.managers[q.type] && m.status === 'ACTIVE') : null;
-      const mgrBonus = mgr ? (mgr.leadership - 50) * 0.28 : 0;
-      const teamScore =
-        team.reduce((acc, m) => acc + m.stats[q.type] * 0.8 + ((m.stats.combat + m.stats.explore + m.stats.magic + m.stats.negotiate) / 4) * 0.24, 0) /
-          team.length +
-        (team.length - 1) * 13 +
-        mgrBonus;
-      const stressPenalty = team.reduce((a, m) => a + (m.hidden.stress >= 80 ? 12 : 0), 0);
-      const chance = clamp(Math.round(62 + (teamScore - q.diffTrue) * 1.38 - stressPenalty), 15, 96);
-      const ok = rand(1, 100, rng) <= chance;
+      const est = estimateQuestChance(s, q, q.assignedIds, true);
+      const ok = rand(1, 100, rng) <= est.chance;
 
       for (const m of team) {
         const gainBase = s.facilities.training * 0.75 + (m.age < 30 ? 1.5 : m.age < 40 ? 0.8 : 0.2);
@@ -690,17 +830,50 @@
         const polStress = s.execPolicy === 'GROWTH' ? 5 : s.execPolicy === 'QUALITY' ? -3 : 0;
         m.hidden.stress = clamp(m.hidden.stress + (ok ? rand(6, 13, rng) : rand(14, 24, rng)) + polStress, 0, 100);
         if (m.contract === 'FULL_TIME') {
-          m.hidden.loyalty = clamp(m.hidden.loyalty + (ok ? 2 : -2) + (s.execPolicy === 'PROFIT' ? -2 : 0), 0, 100);
+          m.hidden.loyalty = clamp(m.hidden.loyalty + (ok ? 2 : -2) + (s.execPolicy === 'PROFIT' ? -2 : 0) + (hasSkill(s, 'org_1') ? 1 : 0), 0, 100);
         }
       }
 
       if (ok && !q.isFake) {
         s.stats.questsCleared += 1;
         if (q.isSRank) s.stats.sQuestCleared += 1;
-        let pay = q.reward;
+        s.combo = (s.combo || 0) + 1;
+        const isCrit = rand(1, 100, rng) <= est.critChance;
+        if (isCrit) {
+          hasCritical = true;
+          s.stats.critCount = (s.stats.critCount || 0) + 1;
+        }
+        monthExp += (q.isSRank ? 45 : 22) + (isCrit ? 24 : 0);
+
+        const comboStep = hasSkill(s, 'fin_4') ? 0.05 : 0.03;
+        const comboMult = 1.0 + Math.min(0.35, (s.combo - 1) * comboStep);
+        const finMult = hasSkill(s, 'fin_4') ? 1.25 : 1.0;
+        const critMult = isCrit ? (hasSkill(s, 'cmd_4') ? 1.65 : 1.45) : 1.0;
+        const relMult = q.type === 'negotiate' && hasRelic(s, 'rel_dragon_seal') ? 1.18 : 1.0;
+
+        let pay = Math.round(q.reward * comboMult * finMult * critMult * relMult);
         const flCount = team.filter((m) => m.contract === 'FREELANCE').length;
         const flShare = Math.round(pay * flCount * (s.execPolicy === 'PROFIT' ? 0.17 : 0.22));
         pay -= flShare;
+
+        // Explore perk: bonus treasure chest drop!
+        const hasScout = team.some((m) => m.stats.explore >= 62);
+        if (q.type === 'explore' && hasScout && rng() < (hasRelic(s, 'rel_compass') ? 0.55 : 0.35)) {
+          const loot = rand(60000, 180000, rng);
+          revenue += loot;
+          pushLine(`【発見】迷宮の隠し財宝を確保！（+¥${loot.toLocaleString('ja-JP')}）`, 'crit');
+        }
+
+        // Collectible Relic drop on CRITICAL or S-rank!
+        if ((isCrit || q.isSRank) && s.relics.length < D.RELICS.length && rng() < (isCrit ? 0.38 : 0.28)) {
+          const unowned = D.RELICS.filter((r) => !s.relics.includes(r.id));
+          if (unowned.length) {
+            const rel = pick(unowned, rng);
+            s.relics.push(rel.id);
+            droppedRelic = rel;
+            pushLine(`【戦利品獲得】${rel.icon} 「${rel.name}」を発見！（${rel.desc}）`, 'crit');
+          }
+        }
 
         // Fraud / skimming check
         const lowEthics = team.find((m) => m.hidden.ethics < 46 && rng() < (s.execPolicy === 'GROWTH' ? 0.45 : 0.34));
@@ -710,48 +883,56 @@
             s.stats.fraudCaught += 1;
             lowEthics.revealed = 2;
             lowEthics.hidden.loyalty = clamp(lowEthics.hidden.loyalty - 8, 0, 100);
-            pushLine(`【監査摘発】${lowEthics.name} が「${q.title}」で水増し請求を試み阻止！`, 'warn');
+            const fine = hasSkill(s, 'org_3') ? skim * 2 : 0;
+            if (fine > 0) revenue += fine;
+            pushLine(`【監査摘発】${lowEthics.name} が「${q.title}」で水増し請求を試み阻止！${fine ? `（賠償回収 +¥${fine.toLocaleString('ja-JP')}）` : ''}`, 'warn');
           } else {
             pay -= skim;
             pushLine(`【疑惑】「${q.title}」で不審な差額 (-¥${skim.toLocaleString('ja-JP')})`, 'warn');
           }
         }
 
-        // Manager information asymmetry (under-reporting)
+        // Officer information asymmetry (under-reporting)
         if (q.delegatedByMgr && mgr && (mgr.hidden.ethics < 50 || mgr.hidden.loyalty < 45) && rng() < 0.32) {
+          const title = D.DEPT_TITLES[q.type] || '幹部';
           if (rand(1, 100, rng) <= auditPow) {
             s.stats.liesCaught = (s.stats.liesCaught || 0) + 1;
             mgr.revealed = 2;
-            pushLine(`【虚偽報告看破】${mgr.name}部長が「${q.title}」のコスト超過を隠蔽していた！`, 'bad');
+            pushLine(`【虚偽報告看破】${mgr.name}${title}が「${q.title}」のコスト超過を隠蔽していた！`, 'bad');
           } else {
             pay = Math.round(pay * 0.85);
             pushLine(`【委譲】${q.delegatedByMgr} により「${q.title}」完了（報告上は順調…）`, 'ok');
           }
         } else {
           const tag = q.delegatedByMgr ? `[委譲:${q.delegatedByMgr}] ` : '';
-          if (q.delay === 0) {
+          const effDelay = Math.max(0, q.delay - (hasSkill(s, 'fin_2') ? 1 : 0));
+          const critLabel = isCrit ? '★大成功！ ' : '';
+          const lineCls = isCrit ? 'crit' : 'ok';
+          if (effDelay === 0) {
             revenue += pay;
-            pushLine(`${tag}案件成功「${q.title}」 +¥${pay.toLocaleString('ja-JP')}`, 'ok');
+            pushLine(`${critLabel}${tag}「${q.title}」 +¥${pay.toLocaleString('ja-JP')}${s.combo >= 2 ? ` (${s.combo}連勝)` : ''}`, lineCls);
           } else {
             let dy = s.meta.year;
-            let dm = s.meta.month + q.delay;
+            let dm = s.meta.month + effDelay;
             while (dm > 12) { dm -= 12; dy += 1; }
             s.finance.receivables.push({ dueYear: dy, dueMonth: dm, amount: pay, label: q.title });
-            pushLine(`${tag}案件成功「${q.title}」 売掛 ¥${pay.toLocaleString('ja-JP')} (Y${dy}M${dm})`, 'ok');
+            pushLine(`${critLabel}${tag}「${q.title}」 売掛 ¥${pay.toLocaleString('ja-JP')} (Y${dy}M${dm})`, lineCls);
           }
         }
-        s.guild.reputation = clamp(s.guild.reputation + (q.isSRank ? 6 : 2) + (s.execPolicy === 'QUALITY' ? 1 : 0), 0, 100);
-        if (q.isSRank || rng() < 0.38) s.guild.rank = clamp(s.guild.rank - 1, 1, 12);
+        s.guild.reputation = clamp(s.guild.reputation + (q.isSRank ? 6 : 2) + (isCrit ? 2 : 0) + (s.execPolicy === 'QUALITY' ? 1 : 0), 0, 100);
+        if (q.isSRank || isCrit || rng() < 0.38) s.guild.rank = clamp(s.guild.rank - 1, 1, 12);
       } else {
-        pushLine(q.isFake ? `偽依頼に遭遇！「${q.title}」` : `案件失敗「${q.title}」`, 'bad');
+        s.combo = 0;
+        pushLine(q.isFake ? `偽依頼に遭遇！「${q.title}」（信用低下・連勝途切れる）` : `案件失敗「${q.title}」（推定${est.chance}%）`, 'bad');
         s.guild.reputation = clamp(s.guild.reputation - 3, 0, 100);
         const victim = pick(team, rng);
-        const deathRisk = q.diffTrue >= 68 && victim.hidden.stress >= 58 ? 0.12 : 0.03;
+        const hasMageGuard = team.some((m) => m.stats.magic >= 65);
+        const deathMult = (hasSkill(s, 'cmd_3') ? 0.5 : 1.0) * (hasMageGuard ? 0.72 : 1.0);
+        const deathRisk = (q.diffTrue >= 68 && victim.hidden.stress >= 58 ? 0.12 : 0.03) * deathMult;
         if (rng() < deathRisk) {
           victim.status = 'DEAD';
           s.stats.losses += 1;
           revenue += 180000;
-          // Turnover / morale contagion in same dept
           for (const o of activeMembers(s)) {
             if (o.dept === victim.dept) {
               o.hidden.loyalty = clamp(o.hidden.loyalty - 8, 0, 100);
@@ -759,7 +940,7 @@
             }
           }
           pushLine(`【ロスト】${victim.name} が殉職…（保険金 +¥180,000 / 同部門の士気低下）`, 'bad');
-        } else if (rng() < 0.3) {
+        } else if (rng() < 0.3 * (hasMageGuard ? 0.75 : 1.0)) {
           victim.status = 'INJURED';
           victim.recoverMonths = rand(1, 2, rng);
           pushLine(`【負傷】${victim.name} が重傷で ${victim.recoverMonths}ヶ月離脱。`, 'warn');
@@ -792,7 +973,7 @@
           pushLine(`${m.name} が負傷から復帰した！`, 'ok');
         }
       } else if (m.status === 'ACTIVE') {
-        const heal = 5 + (s.facilities.lounge || 1) * 3;
+        const heal = 5 + (s.facilities.lounge || 1) * 3 + (hasSkill(s, 'cmd_1') ? 5 : 0) + (hasRelic(s, 'rel_saint_lamp') ? 5 : 0);
         m.hidden.stress = clamp(m.hidden.stress - heal, 0, 100);
         if (m.hidden.loyalty < 34 && m.hidden.ambition > 65 && rng() < 0.14 && activeMembers(s).length > 2) {
           m.status = 'QUIT';
@@ -805,11 +986,16 @@
       }
     }
 
+    // 4.5 Guild Master EXP & Level Up
+    if (profit > 0) monthExp += 18;
+    const leveledUp = gainMasterExp(s, monthExp);
+    pushLine(`マスターEXP +${monthExp}${leveledUp ? ` → ★ Lv.${s.master.level} 昇格（SP +1）！` : ''}`, leveledUp ? 'crit' : 'ok');
+
     // 5. Bankruptcy check
     if (s.finance.cash < -500000) {
       s.meta.gameOver = true;
       addLog(s, '資金ショートによりギルドは破産した…');
-      return { lines, gameOver: true, tournament: null, prevYear: s.meta.year, prevMonth: s.meta.month };
+      return { lines, gameOver: true, tournament: null, prevYear: s.meta.year, prevMonth: s.meta.month, hasCritical, leveledUp, droppedRelic, profit };
     }
 
     const prevYear = s.meta.year;
@@ -840,7 +1026,7 @@
     checkAchievements(s);
     for (const l of lines) addLog(s, l.text);
 
-    return { lines, gameOver: false, tournament, prevYear, prevMonth };
+    return { lines, gameOver: false, tournament, prevYear, prevMonth, hasCritical, leveledUp, droppedRelic, profit };
   }
 
   function runTournamentCore(s, kind, rng = Math.random) {
@@ -1100,11 +1286,11 @@
       tone: 'ok',
       message: `在籍 ${alive.length}/28名、監査力 ${Math.round(calcAuditPower(s))}%。${stressed.length > 0 ? `${stressed.length}名が高疲労のため休養をご検討ください。` : '現場の疲労も落ち着いています。'}`,
       tips: [
-        phase.id === 1 ? '在籍7名で「Phase 2: 部門制」へ進化し、部長への委譲が可能になります。' : phase.id === 2 ? '在籍15名で「Phase 3: 役員会」へ進化。自律経営と大型稟議が本格化します。' : '経営方針と部長陣の倫理・忠誠を監査しながら、5年次決算の最高称号を目指しましょう。',
+        phase.id === 1 ? '在籍7名で「Phase 2: 幹部制」へ進化し、討伐隊長・執事長らへの委譲が可能になります。' : phase.id === 2 ? '在籍15名で「Phase 3: 評議会」へ進化。自律経営と大型稟議が本格化します。' : 'ギルド方針と幹部陣の倫理・忠誠を監査しながら、5年次決算の最高称号を目指しましょう。',
         'いつでも右上の「参謀」ボタン、またはキーボードの G キーでこのブリーフィングを開けます。',
       ],
-      ctaLabel: phase.id >= 2 ? '「組織・決裁」を確認' : '「人材」を確認',
-      ctaTab: phase.id >= 2 ? 'org' : 'members',
+      ctaLabel: phase.id >= 2 ? '「組織・決裁」を確認' : '「マスター」を確認',
+      ctaTab: phase.id >= 2 ? 'org' : 'master',
     };
   }
 
@@ -1116,6 +1302,13 @@
     activeMembers,
     getCompanyPhase,
     getAdvisorBrief,
+    hasSkill,
+    hasRelic,
+    getLeadershipTier,
+    gainMasterExp,
+    unlockMasterSkill,
+    getMemberQuote,
+    estimateQuestChance,
     createNewGameState,
     migrateState,
     makeMember,

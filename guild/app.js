@@ -3,6 +3,7 @@
 
   const D = window.GUILD_DATA;
   const E = window.GUILD_ENGINE;
+  const SFX = window.GUILD_AUDIO;
   const DEFAULT_PROXY_URL = 'https://openrouter-chat-proxy.00reiwa.workers.dev';
   const LS_PROXY_KEY = 'openrouter_proxy_url';
   const LS_TOKEN_KEY = 'openrouter_proxy_token';
@@ -293,10 +294,11 @@
     const m = s.members.find((x) => x.id === memberId);
     if (!m || m.status === 'DEAD' || m.status === 'QUIT') return;
     if (action === 'interview') {
-      if (s.finance.cash < 30000) return showToast('資金不足（調査費 ¥30,000）');
-      s.finance.cash -= 30000;
+      const fee = E.hasSkill(s, 'org_1') ? 0 : 30000;
+      if (s.finance.cash < fee) return showToast('資金不足（調査費 ¥30,000）');
+      s.finance.cash -= fee;
       m.revealed = Math.min(2, m.revealed + 1);
-      addLog(`${m.name} と面談・監査を実施。内部特性の推定精度が上昇。`);
+      addLog(`${m.name} と面談・監査を実施。内部特性と裏の事情がより判明。`);
       showToast(`${m.name} の特性がより判明しました`);
     } else if (action === 'raise') {
       if (m.contract !== 'FULL_TIME') return;
@@ -354,7 +356,8 @@
       return showToast('在籍上限は28名です');
     }
     const r = s.recruits[idx];
-    const signFee = r.contract === 'FULL_TIME' ? 80000 : 20000;
+    const baseSignFee = r.contract === 'FULL_TIME' ? 80000 : 20000;
+    const signFee = E.hasSkill(s, 'fin_1') ? Math.round(baseSignFee * 0.8) : baseSignFee;
     if (s.finance.cash < signFee) return showToast(`資金不足（契約金 ${yen(signFee)}）`);
     s.finance.cash -= signFee;
     s.recruits.splice(idx, 1);
@@ -454,7 +457,7 @@
       `${E.getCompanyPhase(s).name} / 景気: ${econLabel(s.economy)} / 現金: ${yen(s.finance.cash)}`,
       380
     );
-    showMonthModal(res.prevYear, res.prevMonth, res.lines);
+    showMonthModal(res.prevYear, res.prevMonth, res);
     renderGame();
   }
 
@@ -462,6 +465,7 @@
     const s = runtime.state;
     const ev = s && s.pendingRingi;
     if (!ev) return;
+    if (SFX) SFX.ringi();
     $('ringi-modal-tag').textContent = `稟議・決裁 · ${ev.tag}`;
     $('ringi-modal-title').textContent = ev.title;
     $('ringi-modal-body').textContent = ev.body;
@@ -471,11 +475,34 @@
     $('modal-ringi').classList.remove('hidden');
   }
 
-  function showMonthModal(y, m, lines) {
+  function showMonthModal(y, m, resOrLines) {
+    const isObj = resOrLines && !Array.isArray(resOrLines);
+    const lines = isObj ? resOrLines.lines || [] : (resOrLines || []);
+    const hasCrit = isObj && resOrLines.hasCritical;
+    const lvUp = isObj && resOrLines.leveledUp;
+    const relic = isObj && resOrLines.droppedRelic;
+
+    if (SFX) {
+      if (lvUp) SFX.levelup();
+      else if (hasCrit || relic) SFX.critical();
+      else if (isObj && resOrLines.profit >= 0) SFX.success();
+      else SFX.turn();
+    }
+
     $('month-modal-title').textContent = `Y${y} M${m} 月次決算レポート`;
-    $('month-modal-body').innerHTML = lines
-      .map((l) => `<div class="mr-line ${l.cls}">${esc(l.text)}</div>`)
-      .join('');
+    const fxParts = [];
+    if (hasCrit) fxParts.push('★ 大成功（CRITICAL）達成！');
+    if (relic) fxParts.push(`${relic.icon} 戦利品「${relic.name}」獲得！`);
+    if (lvUp) fxParts.push(`♛ マスター Lv.${runtime.state.master.level} 昇格（SP +1）！`);
+    const banner = fxParts.length
+      ? `<div class="month-fx-banner"><img src="./assets/fx_critical.webp" alt="" /><div class="month-fx-banner-in">${esc(fxParts.join('  /  '))}</div></div>`
+      : '';
+
+    $('month-modal-body').innerHTML =
+      banner +
+      lines
+        .map((l, idx) => `<div class="mr-line ${l.cls}" style="animation-delay:${Math.min(idx * 65, 520)}ms">${esc(l.text)}</div>`)
+        .join('');
     $('modal-month').classList.remove('hidden');
   }
 
@@ -603,6 +630,7 @@
     const s = runtime.state;
     if (!s) return;
     const phase = E.getCompanyPhase(s);
+    const town = (D.TOWN_SCENES && D.TOWN_SCENES[s.economy]) || { bg: './assets/bg_office.webp' };
 
     // Topbar HUD
     $('hud-date').textContent = `Y${s.meta.year} M${s.meta.month}${s.meta.year > 5 ? ' (継続)' : ''}`;
@@ -610,6 +638,12 @@
     if (phaseEl) phaseEl.textContent = `P${phase.id}: ${phase.name}`;
     $('hud-econ').textContent = `景気: ${econLabel(s.economy)}`;
     $('hud-rank').textContent = `ランク ${s.guild.rank}位`;
+    const comboEl = $('hud-combo');
+    if (comboEl) {
+      const c = s.combo || 0;
+      comboEl.classList.toggle('hidden', c < 2);
+      comboEl.textContent = `🔥 ${c}連勝`;
+    }
     $('hud-cash').textContent = yen(s.finance.cash);
     $('hud-cash').className = `hud-val mono ${s.finance.cash >= 0 ? 'pos' : 'neg'}`;
     const cf = forecastCashflow(s);
@@ -617,14 +651,21 @@
     $('hud-cf').className = `hud-val mono ${cf >= 0 ? 'pos' : 'neg'}`;
     $('hud-debt').textContent = yen(s.finance.debt);
     $('nav-quest-badge').textContent = String(s.quests.filter((q) => !q.assignedIds.length).length);
+    const spBadge = $('nav-sp-badge');
+    if (spBadge) {
+      const sp = (s.master && s.master.sp) || 0;
+      spBadge.classList.toggle('hidden', sp <= 0);
+      spBadge.textContent = `SP${sp}`;
+    }
     const ringiBadge = $('nav-ringi-badge');
     if (ringiBadge) ringiBadge.classList.toggle('hidden', !s.pendingRingi);
 
     // Dynamic atmospheric backdrop
     const bgMap = {
-      overview: s.finance.cash < 300000 ? './assets/bg_crisis.webp' : './assets/bg_office.webp',
+      overview: s.finance.cash < 300000 ? './assets/bg_crisis.webp' : town.bg,
       quests: './assets/bg_market.webp',
       members: './assets/bg_office.webp',
+      master: './assets/bg_master_hall.webp',
       org: './assets/bg_office.webp',
       tournament: './assets/bg_arena.webp',
       finance: './assets/bg_market.webp',
@@ -640,6 +681,7 @@
     if (runtime.tab === 'overview') stage.innerHTML = renderOverview(s);
     else if (runtime.tab === 'quests') stage.innerHTML = renderQuests(s);
     else if (runtime.tab === 'members') stage.innerHTML = renderMembers(s);
+    else if (runtime.tab === 'master') stage.innerHTML = renderMaster(s);
     else if (runtime.tab === 'org') stage.innerHTML = renderOrg(s);
     else if (runtime.tab === 'tournament') stage.innerHTML = renderTournament(s);
     else if (runtime.tab === 'finance') stage.innerHTML = renderFinance(s);
@@ -668,7 +710,16 @@
       : '<div class="muted">まだ決算履歴がありません。「次の月へ ▶」で最初の月次決算が進みます。</div>';
 
     const brief = E.getAdvisorBrief(s);
+    const town = (D.TOWN_SCENES && D.TOWN_SCENES[s.economy]) || D.TOWN_SCENES.normal;
     return `
+      <div class="town-banner">
+        <div class="town-banner-bg" style="background-image:url('${town.bg}')"></div>
+        <div class="town-banner-shade"></div>
+        <div class="town-banner-text">
+          <div class="town-banner-k">Y${s.meta.year} M${s.meta.month} · ${esc(town.label)}</div>
+          <div class="town-banner-p">${esc(town.text)}</div>
+        </div>
+      </div>
       <div class="advisor-banner ${brief.tone || 'ok'}">
         <img src="./assets/advisor_secretary.webp" alt="セシリア・クロフォード" />
         <div class="advisor-banner-body">
@@ -704,11 +755,20 @@
   function renderQuests(s) {
     return `
       <div class="panel">
-        <h3><span>今月の主要案件（${s.quests.length}件）</span><span class="muted">カード選択 → 右でメンバー配置</span></h3>
+        <h3><span>今月の主要案件（${s.quests.length}件）</span><span class="muted">カード選択 → 右で配置 / ダブルクリックで自動最適配置</span></h3>
         <div class="quest-grid">
           ${s.quests
             .map((q) => {
               const sel = runtime.selectedQuestId === q.id ? 'selected' : '';
+              const est = E.estimateQuestChance(s, q, q.assignedIds, false);
+              const cls = est.chance >= 75 ? 'hi' : est.chance >= 45 ? 'mid' : 'lo';
+              const chanceBar = q.assignedIds.length
+                ? `<div class="chance-box">
+                    <div class="chance-head"><span>推定成功率</span><span class="chance-val mono ${cls}">${est.chance}%</span></div>
+                    <div class="chance-track"><div class="chance-fill ${cls}" style="width:${est.chance}%"></div></div>
+                    <div class="chance-break"><span>大成功 ${est.critChance}%</span>${est.missingGate ? '<span style="color:#ff8e88">⚠ S級武勇65+未達</span>' : ''}${est.hiddenWarning ? '<span style="color:#f4d275">◎ 千里眼: 隠れリスク検知</span>' : ''}</div>
+                  </div>`
+                : `<div class="chance-box"><div class="chance-head"><span class="muted">未配置</span><span class="muted">${D.DEPT_PERKS[q.type] || ''}</span></div></div>`;
               return `
                 <div class="quest-card ${sel}" data-pick-quest="${q.id}">
                   <img class="quest-thumb" src="${D.QUEST_THUMBS[q.type]}" alt="${esc(q.type)}" />
@@ -722,8 +782,9 @@
                       <span>信用 ${q.clientGrade}</span>
                       <span>${q.delay === 0 ? '即時' : `${q.delay}ヶ月後入金`}</span>
                     </div>
+                    ${chanceBar}
                     <div style="margin-top:6px;font-size:11px;color:${q.assignedIds.length ? '#7ee787' : '#8b949e'}">
-                      配置: ${q.assignedIds.length ? q.assignedIds.map((id) => esc((s.members.find((m) => m.id === id) || {}).name || '')).join(', ') : '未配置'}
+                      配置: ${q.assignedIds.length ? q.assignedIds.map((id) => esc((s.members.find((m) => m.id === id) || {}).name || '')).join(', ') : 'なし'}
                     </div>
                   </div>
                 </div>`;
@@ -785,6 +846,49 @@
       </div>`;
   }
 
+  function renderMaster(s) {
+    const ms = s.master || { level: 1, exp: 0, nextExp: 100, sp: 0, skills: [] };
+    const expPct = Math.min(100, Math.round((ms.exp / Math.max(1, ms.nextExp)) * 100));
+    return `
+      <div class="master-hero">
+        <div class="master-hero-bg" style="background-image:url('./assets/bg_master_hall.webp')"></div>
+        <div class="master-hero-in">
+          <div>
+            <div class="op-eyebrow">GUILD MASTER PROGRESSION</div>
+            <h3 style="margin:2px 0 4px;font-size:20px">代表 Lv.${ms.level} <span class="pill srank">SP ${ms.sp}</span></h3>
+            <div class="muted" style="font-size:11px">月次決算・案件完遂・大成功・稟議決裁でEXPを獲得し、3系統スキルを解放できます。</div>
+          </div>
+          <div style="min-width:180px">
+            <div style="display:flex;justify-content:space-between;font-size:10px" class="mono"><span>EXP</span><span>${ms.exp} / ${ms.nextExp}</span></div>
+            <div class="bar-track" style="height:10px;margin-top:4px"><div class="bar-fill gold" style="width:${expPct}%"></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="skill-branches">
+        ${D.SKILL_BRANCHES.map((br) => {
+          const nodes = D.MASTER_SKILLS.filter((sk) => sk.branch === br.id).sort((a, b) => a.tier - b.tier);
+          return `
+            <div class="skill-col">
+              <div class="skill-col-head" style="color:${br.color}">${esc(br.name)}</div>
+              ${nodes
+                .map((sk) => {
+                  const unlocked = ms.skills.includes(sk.id);
+                  const reqOk = !sk.req || ms.skills.includes(sk.req);
+                  const canBuy = !unlocked && reqOk && ms.sp > 0;
+                  const cls = unlocked ? 'unlocked' : canBuy ? 'ready' : 'locked';
+                  const tag = unlocked ? '習得済' : canBuy ? 'SP 1で解放' : !reqOk ? '前提未解放' : 'SP不足';
+                  return `
+                    <button type="button" class="skill-node ${cls}" ${unlocked || !canBuy ? 'disabled' : ''} data-unlock-skill="${sk.id}">
+                      <div class="skill-node-t"><span>${sk.icon} ${esc(sk.name)}</span><span class="pill ${unlocked ? 'ok' : canBuy ? 'srank' : ''}">${tag}</span></div>
+                      <div class="skill-node-d">${esc(sk.desc)}</div>
+                    </button>`;
+                })
+                .join('')}
+            </div>`;
+        }).join('')}
+      </div>`;
+  }
+
   function renderOrg(s) {
     const phase = E.getCompanyPhase(s);
     const active = activeMembers(s);
@@ -796,7 +900,7 @@
             ${s.pendingRingi.options.map((o) => `<button type="button" class="ringi-opt" data-ringi-opt="${esc(o.id)}"><strong>${esc(o.label)}</strong><span>${esc(o.sub)}</span></button>`).join('')}
           </div>
         </div>`
-      : `<div class="panel"><h3><span>稟議・決裁ボックス</span><span class="pill ok">未決裁なし</span></h3><div class="muted" style="font-size:12px">現在、経営判断を待つ稟議はありません。月を進めると案件・コンプライアンス・幹部人事などの稟議が上がります。</div></div>`;
+      : `<div class="panel"><h3><span>稟議・決裁ボックス</span><span class="pill ok">未決裁なし</span></h3><div class="muted" style="font-size:12px">現在、経営判断を待つ稟議はありません。月を進めるとコンプライアンス・幹部人事・大型投資などの稟議が上がります。</div></div>`;
 
     return `
       ${ringiBlock}
@@ -805,7 +909,7 @@
         <div class="muted" style="font-size:12px">${esc(phase.desc)}</div>
       </div>
       <div class="panel">
-        <h3>経営方針（EXECUTIVE POLICY）</h3>
+        <h3>ギルド経営方針（EXECUTIVE POLICY）</h3>
         <div class="div-grid">
           ${D.EXEC_POLICIES.map(
             (p) => `
@@ -817,26 +921,32 @@
         </div>
       </div>
       <div class="panel">
-        <h3><span>部門長（部長）任命</span><span class="muted">Phase 2以降、未配置案件を自動委譲</span></h3>
+        <h3><span>幹部任命（統率50以上で任命可）</span><span class="muted">70+で成功率+10% / 85+で大成功解放</span></h3>
         <div class="mgr-grid">
           ${E.DEPT_IDS.map((dept) => {
+            const title = D.DEPT_TITLES[dept] || `${D.STAT_LABELS[dept]}長`;
             const curId = s.managers ? s.managers[dept] : null;
             const mgr = curId ? s.members.find((m) => m.id === curId && m.status === 'ACTIVE') : null;
+            const lt = mgr ? E.getLeadershipTier(mgr.leadership) : null;
             return `
               <div class="mgr-card">
                 <div class="mgr-head">
-                  <span class="pill ${dept}">${D.STAT_LABELS[dept]}部門</span>
-                  <span class="muted" style="font-size:11px">${mgr ? `統率 ${mgr.leadership}` : '空席'}</span>
+                  <span class="pill ${dept}">${esc(title)}（${D.STAT_LABELS[dept]}）</span>
+                  <span class="muted" style="font-size:11px">${mgr ? `${lt.label} / 統率${mgr.leadership}` : '空席'}</span>
                 </div>
+                <div class="muted" style="font-size:10px">${esc(D.DEPT_PERKS[dept] || '')}</div>
                 <div class="mgr-body">
-                  ${mgr ? `<img src="./assets/${esc(mgr.portrait)}.webp" alt="${esc(mgr.name)}" /><div><div style="font-weight:800;font-size:12px">${esc(mgr.name)}</div><div class="muted" style="font-size:10px">${mgr.age}歳 · 忠誠 ${estRange(mgr.hidden.loyalty, mgr.revealed)} / 倫理 ${estRange(mgr.hidden.ethics, mgr.revealed)}</div></div>` : '<div class="muted" style="font-size:11px">部長が未任命です</div>'}
+                  ${mgr ? `<img src="./assets/${esc(mgr.portrait)}.webp" alt="${esc(mgr.name)}" /><div><div style="font-weight:800;font-size:12px">${esc(mgr.name)}</div><div class="muted" style="font-size:10px">委譲枠 ${lt.maxDelegate}名 / 補正+${lt.bonusPct}% · 忠誠 ${estRange(mgr.hidden.loyalty, mgr.revealed)} / 倫理 ${estRange(mgr.hidden.ethics, mgr.revealed)}</div></div>` : '<div class="muted" style="font-size:11px">幹部が未任命です（統率50以上の人材を選択）</div>'}
                 </div>
                 <select data-set-mgr="${dept}">
                   <option value="">（空席にする）</option>
                   ${active
                     .slice()
                     .sort((a, b) => (b.leadership || 0) - (a.leadership || 0))
-                    .map((m) => `<option value="${m.id}" ${curId === m.id ? 'selected' : ''}>${esc(m.name)}（統率${m.leadership || 50} / ${m.age}歳）</option>`)
+                    .map((m) => {
+                      const t = E.getLeadershipTier(m.leadership);
+                      return `<option value="${m.id}" ${curId === m.id ? 'selected' : ''}>${t.canAppoint ? '' : '× '}${esc(m.name)}（統率${m.leadership || 50}・${t.label} / ${m.age}歳）</option>`;
+                    })
                     .join('')}
                 </select>
               </div>`;
@@ -936,7 +1046,17 @@
   }
 
   function renderAch(s) {
+    const owned = s.relics || [];
     return `
+      <div class="panel">
+        <h3><span>戦利品・ギルドレリック（${owned.length}/${D.RELICS.length}）</span><span class="muted">S級案件・大成功でドロップ</span></h3>
+        <div class="ach-grid">
+          ${D.RELICS.map((r) => {
+            const on = owned.includes(r.id);
+            return `<div class="ach-card ${on ? 'unlocked' : ''}"><div class="ach-ico">${on ? r.icon : '？'}</div><div><div class="ach-name">${on ? esc(r.name) : '未発見の遺物'}</div><div class="ach-desc">${esc(r.desc)}</div></div></div>`;
+          }).join('')}
+        </div>
+      </div>
       <div class="panel">
         <h3><span>実績トロフィー（${s.achievements.length}/${D.ACHIEVEMENTS.length}）</span></h3>
         <div class="ach-grid">
@@ -958,17 +1078,28 @@
       const q = s.quests.find((x) => x.id === runtime.selectedQuestId) || s.quests[0];
       if (!q) { el.innerHTML = '<div class="muted">案件なし</div>'; return; }
       runtime.selectedQuestId = q.id;
+      const est = E.estimateQuestChance(s, q, q.assignedIds, false);
+      const cls = est.chance >= 75 ? 'hi' : est.chance >= 45 ? 'mid' : 'lo';
+      const breakHtml = q.assignedIds.length
+        ? `<div class="chance-box">
+            <div class="chance-head"><span>推定成功率（大成功 ${est.critChance}%）</span><span class="chance-val mono ${cls}">${est.chance}%</span></div>
+            <div class="chance-track"><div class="chance-fill ${cls}" style="width:${est.chance}%"></div></div>
+            <div class="chance-break">${est.breakdown.map((b) => `<span>${esc(b.label)} <b>${esc(b.val)}</b></span>`).join('')}</div>
+          </div>`
+        : `<div class="chance-box"><div class="muted">メンバーを選択するとリアルタイムで成功率が表示されます。</div></div>`;
       el.innerHTML = `
         <img class="insp-thumb" src="${D.QUEST_THUMBS[q.type]}" alt="" />
         <div class="insp-title">${esc(q.title)}</div>
         <div class="muted">発注元: ${esc(q.client)}（信用 ${q.clientGrade}） / 報酬 ${yen(q.reward)}</div>
+        <div class="muted" style="font-size:10px">${D.STAT_LABELS[q.type]}特権: ${esc(D.DEPT_PERKS[q.type] || '')}</div>
         <div class="bar-row"><span>想定難度</span><div class="bar-track"><div class="bar-fill gold" style="width:${q.diffShown}%"></div></div><span class="mono">${q.diffShown}</span></div>
+        ${breakHtml}
         <div class="muted" style="margin-top:6px">メンバー配置（最大3名 / クリックで割当）:</div>
         <div class="insp-actions">
           ${activeMembers(s)
             .map((m) => {
               const on = q.assignedIds.includes(m.id);
-              return `<button class="btn small ${on ? 'primary' : ''}" data-assign-q="${q.id}" data-assign-m="${m.id}">${on ? '✓ ' : ''}${esc(m.name)}（${D.STAT_LABELS[q.type]}:${m.stats[q.type]}）</button>`;
+              return `<button class="btn small ${on ? 'primary' : ''}" data-assign-q="${q.id}" data-assign-m="${m.id}">${on ? '✓ ' : ''}${esc(m.name)}（${D.STAT_LABELS[q.type]}:${m.stats[q.type]} / 疲${m.hidden.stress}）</button>`;
             })
             .join('')}
         </div>`;
@@ -979,15 +1110,24 @@
     if (!m) { el.innerHTML = '<div class="muted">メンバー未選択</div>'; return; }
     runtime.selectedMemberId = m.id;
     const h = m.hidden;
+    const lt = E.getLeadershipTier(m.leadership);
+    const fl = m.flavor || {};
+    const freeInt = E.hasSkill(s, 'org_1');
     el.innerHTML = `
       <img class="insp-portrait" src="./assets/${esc(m.portrait)}.webp" alt="${esc(m.name)}" />
-      <div class="insp-title">${esc(m.name)} <span class="muted" style="font-weight:400">${m.age}歳</span></div>
-      <div class="muted">${esc(m.roleLabel)} · ${m.contract === 'FULL_TIME' ? `専属 (${yen(m.salary)}/月)` : 'フリーランス'} · 配置:${m.row}</div>
+      <div class="insp-title">${esc(m.name)} <span class="muted" style="font-weight:400">${m.gender === 'F' ? '♀' : '♂'} ${m.age}歳</span></div>
+      <div class="muted">${fl.epithet ? `【${esc(fl.epithet)}】` : ''}${esc(m.roleLabel)} · ${m.contract === 'FULL_TIME' ? `専属 (${yen(m.salary)}/月)` : 'フリー'}</div>
+      <div class="flavor-box">
+        <div class="flavor-quote">${esc(E.getMemberQuote(s, m))}</div>
+        <div class="flavor-meta">出身: ${esc(fl.origin || '不詳')}</div>
+        <div class="flavor-meta">裏の事情: ${m.revealed >= 1 ? esc(fl.secret || '特記事項なし') : '（面談で判明）'}</div>
+      </div>
       <div class="bar-row"><span>武勇</span><div class="bar-track"><div class="bar-fill red" style="width:${m.stats.combat}%"></div></div><span class="mono">${m.stats.combat}</span></div>
       <div class="bar-row"><span>探索</span><div class="bar-track"><div class="bar-fill green" style="width:${m.stats.explore}%"></div></div><span class="mono">${m.stats.explore}</span></div>
       <div class="bar-row"><span>魔導</span><div class="bar-track"><div class="bar-fill purple" style="width:${m.stats.magic}%"></div></div><span class="mono">${m.stats.magic}</span></div>
       <div class="bar-row"><span>交渉</span><div class="bar-track"><div class="bar-fill gold" style="width:${m.stats.negotiate}%"></div></div><span class="mono">${m.stats.negotiate}</span></div>
-      <div class="muted" style="margin-top:6px">内部特性（調査精度: ${m.revealed === 2 ? '確定' : m.revealed === 1 ? '中' : '粗い'}）</div>
+      <div class="bar-row"><span>統率</span><div class="bar-track"><div class="bar-fill" style="width:${m.leadership || 50}%"></div></div><span class="mono">${m.leadership || 50}(${lt.label})</span></div>
+      <div class="muted" style="margin-top:4px">内部特性（調査精度: ${m.revealed === 2 ? '確定' : m.revealed === 1 ? '中' : '粗い'}）</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:11px" class="mono">
         <span>忠誠: ${estRange(h.loyalty, m.revealed)}</span>
         <span>倫理: ${estRange(h.ethics, m.revealed)}</span>
@@ -998,7 +1138,7 @@
         m.status !== 'DEAD' && m.status !== 'QUIT'
           ? `<div class="insp-actions">
               <div class="insp-row">
-                <button class="btn small" style="flex:1" data-mact="interview" data-mid="${m.id}">面談・監査 (¥30k)</button>
+                <button class="btn small" style="flex:1" data-mact="interview" data-mid="${m.id}">面談 (${freeInt ? '無料' : '¥30k'})</button>
                 <button class="btn small" style="flex:1" data-mact="rest" data-mid="${m.id}">休養 (¥20k)</button>
               </div>
               <div class="insp-row">
@@ -1075,6 +1215,15 @@
     });
 
     $('btn-theme').addEventListener('click', () => applyTheme(runtime.theme === 'pc98' ? 'modern' : 'pc98'));
+    const sfxBtn = $('btn-sfx');
+    if (sfxBtn && SFX) {
+      sfxBtn.textContent = SFX.isEnabled() ? '🔊' : '🔇';
+      sfxBtn.addEventListener('click', () => {
+        const on = SFX.toggle();
+        sfxBtn.textContent = on ? '🔊' : '🔇';
+        showToast(on ? '効果音 ON' : '効果音 OFF');
+      });
+    }
     $('btn-next-month').addEventListener('click', advanceMonth);
     $('btn-to-title').addEventListener('click', () => {
       scheduleAutoSave(true);
@@ -1083,12 +1232,22 @@
 
     document.querySelectorAll('.nav-btn[data-tab]').forEach((b) => {
       b.addEventListener('click', () => {
+        if (SFX) SFX.click();
         runtime.tab = b.dataset.tab;
         renderGame();
       });
     });
 
     $('main-stage').addEventListener('click', (e) => {
+      const skBtn = e.target.closest('[data-unlock-skill]');
+      if (skBtn && runtime.state) {
+        const res = E.unlockMasterSkill(runtime.state, skBtn.dataset.unlockSkill);
+        showToast(res.msg);
+        if (res.ok && SFX) SFX.levelup();
+        scheduleAutoSave(true);
+        renderGame();
+        return;
+      }
       const q = e.target.closest('[data-pick-quest]');
       if (q) { runtime.selectedQuestId = q.dataset.pickQuest; renderGame(); return; }
       const m = e.target.closest('[data-pick-member]');
@@ -1121,7 +1280,9 @@
       const sel = e.target.closest('[data-set-mgr]');
       if (sel && runtime.state) {
         const val = sel.value || null;
-        E.setManager(runtime.state, sel.dataset.setMgr, val);
+        const res = E.setManager(runtime.state, sel.dataset.setMgr, val);
+        if (res && res.msg) showToast(res.msg);
+        if (res && res.ok && SFX) SFX.assign();
         scheduleAutoSave(true);
         renderGame();
       }
@@ -1266,7 +1427,7 @@
     }
 
     // --- Unified Scene-Aware Navigation Helpers (Keyboard + Gamepad) ---
-    const TAB_ORDER = ['overview', 'quests', 'members', 'org', 'tournament', 'finance', 'ach'];
+    const TAB_ORDER = ['overview', 'quests', 'members', 'master', 'org', 'tournament', 'finance', 'ach'];
     let slotCursor = 1;
 
     function currentScene() {
@@ -1426,7 +1587,7 @@
       }
 
       if (sc === 'game') {
-        if (e.key >= '1' && e.key <= '7') {
+        if (e.key >= '1' && e.key <= '8') {
           e.preventDefault();
           runtime.tab = TAB_ORDER[Number(e.key) - 1];
           renderGame();

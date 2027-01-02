@@ -123,6 +123,20 @@
     negotiate: '交渉',
   };
 
+  const DEPT_TITLES = {
+    combat: '討伐隊長',
+    explore: '踏破主任',
+    magic: '魔導院長',
+    negotiate: '執事長',
+  };
+
+  const DEPT_PERKS = {
+    combat: 'S級討伐の足切り突破・決戦火力',
+    explore: '隠し財宝ドロップ率↑・罠回避',
+    magic: '大成功の逆転率↑・負傷/殉職軽減',
+    negotiate: '売掛金の短縮回収・報酬上乗せ',
+  };
+
   const PHASES = [
     {
       id: 1,
@@ -136,17 +150,17 @@
       id: 2,
       minMembers: 7,
       maxMembers: 14,
-      name: '成長期（部門制）',
-      short: 'Phase 2: 部門制',
-      desc: '4部門に「部長」を任命して通常案件を委譲。監査と例外案件・稟議に集中。',
+      name: '成長期（幹部制）',
+      short: 'Phase 2: 幹部制',
+      desc: '4部門に幹部（討伐隊長・踏破主任・魔導院長・執事長）を任命して案件を委譲。',
     },
     {
       id: 3,
       minMembers: 15,
       maxMembers: 28,
-      name: '成熟期（役員会・CEO）',
-      short: 'Phase 3: 役員会',
-      desc: '現場は自律稼働。経営方針・幹部人事・重要稟議・資本政策のみに専念する。',
+      name: '成熟期（評議会・総長）',
+      short: 'Phase 3: 評議会',
+      desc: '現場は自律稼働。ギルド方針・幹部人事・重要稟議・資本政策のみに専念する。',
     },
   ];
 
@@ -327,9 +341,118 @@
     { id: 'convert_ft', icon: '◇', name: '信頼の契約', desc: 'フリーランスを専属に登用' },
     { id: 'high_loyalty', icon: '♥', name: '鉄壁の結束', desc: '専属3名以上の忠誠が80+' },
     { id: 'fac_max', icon: '⌂', name: '理想の拠点', desc: 'いずれかの設備をLv5にする' },
-    { id: 'all_mgr', icon: '♟', name: '盤石の幹部陣', desc: '4部門すべてに部長を任命' },
+    { id: 'all_mgr', icon: '♟', name: '盤石の幹部陣', desc: '4部門すべてに幹部を任命' },
     { id: 'year_10', icon: '∞', name: '十年存続', desc: '継続モードで10年目に到達' },
     { id: 'ending_s', icon: '🏆', name: '黄金時代', desc: '5年次決算でSランク評価を獲得' },
+  ];
+
+  // --- World Flavor & Character Backstory Pools ---
+  const ORIGINS = [
+    '王都・石畳の下町', '旧帝国の滅びた魔導院', '北境の砦領主家', '港町バルナの商船隊',
+    '灰の森の狩人集落', '鉄の傭兵団の残党', '鉱山都市ドラン', '聖堂孤児院の出身',
+    '辺境の薬草村', '王立監査局の元書記', '砂漠の隊商宿', '没落貴族の分家',
+    '地下闘技場の生き残り', '海峡の密輸ギルド', '湖畔の写本修道院', '旧王都の鍛冶屋街',
+  ];
+
+  const EPITHETS = [
+    '冷徹な帳簿番', '借金まみれの天才', '無敗の盾持ち', '夜渡りの斥候',
+    '銀縁の異端術師', '口八丁の交渉屋', '静かなる古参', '炎を纏う槍',
+    '笑わない会計士', '星読みの渡り鳥', '鉄面の門番', '黄金の舌',
+    '影を歩く追跡者', '破門された賢者', '朝霧の狙撃手', '忠義の老剣士',
+  ];
+
+  const SECRETS = [
+    '過去に前ギルドの帳簿改ざんを告発して追放された。',
+    '実は重い借金を抱え、高報酬案件に目がない。',
+    '行方不明の肉親の手がかりを求めて迷宮を潜っている。',
+    '王立監査局と内通していた過去を持つが、今は縁を切った。',
+    'かつて仲間を失ったトラウマから安全策を強く好む。',
+    '独立して自分の商会を立ち上げる野心を秘めている。',
+    '貴族家の相続争いに巻き込まれ、名を伏せて働いている。',
+    '酒場での評判以上に義理堅く、恩は必ず返す性分。',
+    '大金を見ると理性が揺らぐ悪癖があり、監視が必要。',
+    '前職では部下30名を率いていた生粋の指揮官肌。',
+  ];
+
+  const QUOTES = {
+    normal: [
+      '「数字と刃、どちらも鈍らせないように。」',
+      '「次の依頼書を拝見しましょう。段取りは万全です。」',
+      '「ギルドの看板に恥じぬ仕事をしてみせます。」',
+      '「報酬に見合う働きは保証しますよ、代表。」',
+    ],
+    tired: [
+      '「……すまない、少し眠気が抜けなくてな。」',
+      '「この連戦は堪える。一度息をつかせてくれ。」',
+      '「ミスが出てもおかしくない疲労だ。判断は任せる。」',
+    ],
+    loyal: [
+      '「代表の背中なら、どこまででも追いますよ。」',
+      '「この組織に骨を埋める覚悟はできています。」',
+      '「他所から誘いは来たが、断っておきました。」',
+    ],
+    officer: [
+      '「部門の采配はお任せください。数字は毎晩締めています。」',
+      '「部下たちの顔色も悪くない。今月は攻め時ですね。」',
+      '「現場からの報告は精査済みです。あとはご決断を。」',
+    ],
+  };
+
+  const TOWN_SCENES = {
+    boom: {
+      bg: './assets/bg_town_boom.webp',
+      label: '黄金の賑わい',
+      text: '陽光の差し込む大通りに色とりどりの旗が揺れ、商隊と冒険者の笑い声が絶えない。好機だ、大型案件を掴み取れ。',
+    },
+    special: {
+      bg: './assets/bg_town_boom.webp',
+      label: '特需フィーバー',
+      text: '王都の祝祭と遠征計画が重なり、依頼料が高騰している。今こそ蓄えと人脈を総動員する書き入れ時だ。',
+    },
+    normal: {
+      bg: './assets/bg_office.webp',
+      label: '平常の王都',
+      text: '石畳のギルド街にいつもの朝が訪れる。酒場では昨日の失敗談と新しい噂が交わされ、堅実な稼ぎが問われる季節。',
+    },
+    recession: {
+      bg: './assets/bg_town_rain.webp',
+      label: '雨煙る不況',
+      text: '冷たい雨が石畳を濡らし、酒場には職を失った傭兵が溢れている。固定費の重みがじわりと首を絞める局面だ。',
+    },
+  };
+
+  // --- Guild Master 3-Branch Skill Tree (12 Deep High-Impact Nodes) ---
+  const MASTER_SKILLS = [
+    // Branch 1: 覇王（現場指揮）
+    { id: 'cmd_1', branch: 'command', tier: 1, req: null, icon: '⚑', name: '鼓舞の号令', desc: '毎月、全稼働メンバーの疲労 -5' },
+    { id: 'cmd_2', branch: 'command', tier: 2, req: 'cmd_1', icon: '⚔', name: '必殺の布陣', desc: '案件のチーム連携ボーナス +13 → +21' },
+    { id: 'cmd_3', branch: 'command', tier: 3, req: 'cmd_2', icon: '🛡', name: '無敗の戦旗', desc: '高難度・大会での殉職（ロスト）率を半減' },
+    { id: 'cmd_4', branch: 'command', tier: 4, req: 'cmd_3', icon: '☀', name: '奥義・英雄譚', desc: '大成功（CRITICAL）発生率 +20%、報酬1.6倍' },
+    // Branch 2: 錬金（財務）
+    { id: 'fin_1', branch: 'finance', tier: 1, req: null, icon: '⚖', name: '値切り交渉術', desc: '採用契約金・設備増築費 -20%' },
+    { id: 'fin_2', branch: 'finance', tier: 2, req: 'fin_1', icon: '⇄', name: '即時回収網', desc: '売掛金の入金遅延 -1ヶ月（即時化）' },
+    { id: 'fin_3', branch: 'finance', tier: 3, req: 'fin_2', icon: '✦', name: '複利の魔導', desc: '毎月、現金残高の +2% を運用益として獲得' },
+    { id: 'fin_4', branch: 'finance', tier: 4, req: 'fin_3', icon: '♛', name: '奥義・黄金律', desc: '全案件報酬 +25%・黒字コンボ倍率アップ' },
+    // Branch 3: 宰相（組織・人心）
+    { id: 'org_1', branch: 'org', tier: 1, req: null, icon: '♡', name: '人心の掌握', desc: '面談費用無料・全社員の忠誠上昇補正' },
+    { id: 'org_2', branch: 'org', tier: 2, req: 'org_1', icon: '◎', name: '千里眼', desc: '案件の隠れ難度・偽依頼を事前に見抜く' },
+    { id: 'org_3', branch: 'org', tier: 3, req: 'org_2', icon: '◈', name: '鉄壁の監査', desc: '不正・虚偽報告の摘発率 +25%、賠償金回収' },
+    { id: 'org_4', branch: 'org', tier: 4, req: 'org_3', icon: '♚', name: '奥義・王国の宰相', desc: '幹部の自動委譲枠 +1・全部門成功率 +6%' },
+  ];
+
+  const SKILL_BRANCHES = [
+    { id: 'command', name: '覇王ルート（現場指揮）', color: '#f85149' },
+    { id: 'finance', name: '錬金ルート（財務資本）', color: '#d29922' },
+    { id: 'org', name: '宰相ルート（組織・人心）', color: '#58a6ff' },
+  ];
+
+  const RELICS = [
+    { id: 'rel_dragon_seal', icon: '🐉', name: '古竜の契約印', desc: '商談・交渉案件の報酬 +18%' },
+    { id: 'rel_saint_lamp', icon: '🕯', name: '聖女の銀灯', desc: '毎月、全メンバーの疲労 -5' },
+    { id: 'rel_compass', icon: '🧭', name: '星盤の羅針儀', desc: '探索案件の財宝発見率・金額UP' },
+    { id: 'rel_crown_coin', icon: '🪙', name: '王家の金貨', desc: '毎月、安定収益 +¥80,000' },
+    { id: 'rel_iron_banner', icon: '🚩', name: '蒼鉄の軍旗', desc: '武勇案件の成功率 +7%' },
+    { id: 'rel_truth_mirror', icon: '🔮', name: '真実の鏡', desc: '監査力 +12%' },
   ];
 
   return {
@@ -339,6 +462,8 @@
     SURNAMES,
     QUEST_THUMBS,
     STAT_LABELS,
+    DEPT_TITLES,
+    DEPT_PERKS,
     PHASES,
     EXEC_POLICIES,
     DIVISIONS,
@@ -349,5 +474,13 @@
     STARTER_MEMBERS,
     MILESTONES,
     ACHIEVEMENTS,
+    ORIGINS,
+    EPITHETS,
+    SECRETS,
+    QUOTES,
+    TOWN_SCENES,
+    MASTER_SKILLS,
+    SKILL_BRANCHES,
+    RELICS,
   };
 });
